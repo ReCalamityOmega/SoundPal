@@ -112,12 +112,7 @@ public sealed class RadioEffect : EffectBase
     private readonly Biquad _low = new();
     private readonly Biquad _low2 = new();
     private readonly Biquad _low3 = new();
-    private readonly Biquad _noiseLow = new();
-    private readonly Biquad _noiseHigh = new();
-    private readonly Random _random = new(4242);
     private float _severity = 0.5f;
-    private float _hiss;
-    private float _hissGate;
     private float _envelope;
 
     public RadioEffect(ISampleProvider source) : base(source) { }
@@ -137,15 +132,13 @@ public sealed class RadioEffect : EffectBase
         // 滑块 0~1 对应内部强度 0~2
         var d = _severity * 2f;
 
-        // 通信频带：比之前更闷一点，高频收得更紧
+        // 通信频带：掐掉低频，多级低通做成陡峭的高频滚降
         var lowCut = 400f + 120f * d;      // 400 Hz -> 640 Hz
         var highCut = 2800f - 600f * d;    // 2800 Hz -> 1600 Hz
         _high.HighPass(rate, lowCut, 0.72f);
         _low.LowPass(rate, highCut, 0.72f);
         _low2.LowPass(rate, highCut, 0.72f);
         _low3.LowPass(rate, highCut, 0.72f);
-        _noiseHigh.HighPass(rate, 320f, 0.72f);
-        _noiseLow.LowPass(rate, 3800f, 0.72f);
 
         // AGC：说话和喊叫出来一样响，这是“电台味”的核心
         var attack = 1f - (float)Math.Exp(-1.0 / (rate * 0.004));
@@ -155,11 +148,6 @@ public sealed class RadioEffect : EffectBase
 
         var drive = 1.6f + 1.8f * d;
         var norm = 1f / (float)Math.Tanh(drive);
-        var hissLevel = 0.010f + 0.022f * d;
-
-        // 底噪用慢速包络门控：说话期间保持连续，安静后缓缓淡出
-        var hissAttack = 1f - (float)Math.Exp(-1.0 / (rate * 0.015));
-        var hissRelease = 1f - (float)Math.Exp(-1.0 / (rate * 0.090));
 
         for (var i = 0; i < count; i += channels)
         {
@@ -179,19 +167,6 @@ public sealed class RadioEffect : EffectBase
             x *= gain;
 
             x = (float)Math.Tanh(x * drive) * norm;
-
-            // 轻微沙沙声：慢速门控，说话时连续不断，安静后淡出
-            var target = Math.Clamp(_envelope * 30f, 0f, 1f);
-            _hissGate += (target - _hissGate) * (target > _hissGate ? hissAttack : hissRelease);
-            if (_hissGate > 0.002f)
-            {
-                var white = (float)_random.NextDouble() * 2 - 1;
-                var band = _noiseLow.Process(_noiseHigh.Process(white));
-                _hiss = _hiss * 0.90f + band * 0.10f;              // 再柔化一点
-                var flicker = 0.85f + 0.30f * (float)_random.NextDouble();  // 自然起伏
-                x += _hiss * hissLevel * _hissGate * flicker;
-            }
-
             x = Math.Clamp(x, -1f, 1f);
 
             for (var c = 0; c < channels; c++) buffer[offset + i + c] = x;

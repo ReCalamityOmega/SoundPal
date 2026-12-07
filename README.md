@@ -123,7 +123,7 @@ Windows 11 · .NET 8 · MIT
 需要 .NET 8 SDK。
 
 ```
-git clone <仓库地址>
+git clone https://github.com/ReCalamityOmega/SoundPal.git
 cd SoundPal
 dotnet build SoundPal.sln -c Release
 dotnet run --project src/SoundPal.App

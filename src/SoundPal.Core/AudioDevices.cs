@@ -13,6 +13,20 @@ public static class AudioDevices
 {
     public static IReadOnlyList<AudioDevice> Render() => Enumerate(DataFlow.Render);
 
+    /// <summary>这台机器上有没有装 VB-CABLE（或同类的虚拟声卡）。</summary>
+    public static bool HasVirtualCable()
+    {
+        try
+        {
+            return Render().Any(d => d.Name.Contains("CABLE", StringComparison.OrdinalIgnoreCase))
+                   || Capture().Any(d => d.Name.Contains("CABLE", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static IReadOnlyList<AudioDevice> Capture() => Enumerate(DataFlow.Capture);
 
     private static IReadOnlyList<AudioDevice> Enumerate(DataFlow flow)

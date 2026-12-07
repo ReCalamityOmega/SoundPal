@@ -1,0 +1,22 @@
+<Window x:Class="SoundPal.App.CableWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SoundPal" Width="520" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        FontFamily="Microsoft YaHei UI" FontSize="13" Background="#F3F4F6">
+    <StackPanel Margin="20">
+        <TextBlock Text="还没有安装 VB-CABLE" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+
+        <TextBlock TextWrapping="Wrap" LineHeight="21" Foreground="#4B5563">
+            SoundPal 需要一块虚拟声卡，才能把混好的声音变成别人能听到的"麦克风"。<LineBreak/>
+            Windows 自己没有这个功能，所以要先装一个免费的 VB-CABLE。<LineBreak/><LineBreak/>
+            安装步骤：下载后解压，右键 <Run FontWeight="SemiBold">VBCABLE_Setup_x64.exe</Run> 选择"以管理员身份运行"，
+            点 <Run FontWeight="SemiBold">Install Driver</Run>，完成后重新打开 SoundPal。
+        </TextBlock>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button Content="稍后再说" Padding="16,6" Margin="0,0,10,0" Click="Later_Click"/>
+            <Button Content="打开下载页面" Style="{StaticResource PrimaryButton}" Click="Download_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

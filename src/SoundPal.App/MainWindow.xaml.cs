@@ -84,6 +84,16 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             if (startHidden) Hide();
+
+            // 没有虚拟声卡就没有意义，先引导用户装 VB-CABLE（托盘启动时不打扰）
+            var forceCablePrompt = Environment.GetEnvironmentVariable("SOUNDPAL_FORCE_CABLE_PROMPT") == "1";
+            if ((forceCablePrompt || !AudioDevices.HasVirtualCable()) && !startHidden)
+            {
+                var prompt = new CableWindow { Owner = this };
+                prompt.ShowDialog();
+                RefreshDevices();
+            }
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (_engine.IsRunning) return;

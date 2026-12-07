@@ -67,6 +67,9 @@ public partial class MainWindow : Window
         RefreshProcesses(_settings.ProcessName);
         _loading = false;
 
+        // 每次启动都把开机自启项重新指向当前 exe，升级或换目录后不会指向旧路径
+        if (ChkAutostart.IsChecked == true) SetAutostart(true);
+
         SetupTray();
         RemoveLegacyAutostart();
         Closing += OnClosing;
@@ -93,8 +96,14 @@ public partial class MainWindow : Window
             }), DispatcherPriority.ApplicationIdle);
         };
 
-        if (firstRun) ChkAutostart.IsChecked = true;
+        // 首次运行默认开启自启；但依赖框架的构建（bin\Debug）不默认开启——
+        // 那种 exe 启动时要找系统里的 .NET 运行时，开机时找不到就会弹安装提示
+        if (firstRun && IsSelfContainedBuild) ChkAutostart.IsChecked = true;
     }
+
+    /// <summary>单文件自包含发布时 entry assembly 没有路径；依赖框架的构建会有 .dll 路径。</summary>
+    private static bool IsSelfContainedBuild =>
+        string.IsNullOrEmpty(System.Reflection.Assembly.GetEntryAssembly()?.Location);
 
     // ------------------------------------------------------------- devices
 

@@ -110,13 +110,15 @@ public sealed class RadioEffect : EffectBase
 {
     private readonly Biquad _high = new();
     private readonly Biquad _low = new();
+    private readonly Biquad _low2 = new();
+    private readonly Biquad _noiseFilter = new();
+    private readonly Random _random = new(4242);
     private float _severity = 0.6f;
-    private float _held;
-    private int _holdCounter;
+    private float _hiss;
 
     public RadioEffect(ISampleProvider source) : base(source) { }
 
-    /// <summary>0 = light colouring, 1 = barely intelligible.</summary>
+    /// <summary>0 = 近处轻染色，1 = 远处、窄带、噪声更大。</summary>
     public float Severity
     {
         get => _severity;
@@ -129,16 +131,18 @@ public sealed class RadioEffect : EffectBase
         var rate = WaveFormat.SampleRate;
         var d = _severity;
 
-        var lowCut = 250f + 300f * d;        // 250 Hz -> 550 Hz
-        var highCut = 3400f - 1500f * d;     // 3400 Hz -> 1900 Hz
-        _high.HighPass(rate, lowCut, 0.8f);
-        _low.LowPass(rate, highCut, 0.8f);
+        // 对讲机的通信频带：切掉低频和高频，只留 300~3000Hz 那一段
+        var lowCut = 300f + 100f * d;      // 300 Hz -> 400 Hz
+        var highCut = 3100f - 800f * d;    // 3100 Hz -> 2300 Hz
+        _high.HighPass(rate, lowCut, 0.72f);
+        _low.LowPass(rate, highCut, 0.72f);
+        _low2.LowPass(rate, highCut, 0.72f);   // 两级级联，做成 24dB/oct，才像对讲机
+        _noiseFilter.LowPass(rate, 2600f, 0.7f);
 
-        var preGain = 1f + 16f * d;
-        var postGain = 0.45f / (float)Math.Tanh(preGain);
-        var bits = 16f - 11f * d;                       // 16 bit -> 5 bit
-        var levels = MathF.Pow(2, bits - 1);
-        var holdMax = 1 + (int)Math.Round(5 * d);       // 48 kHz -> 8 kHz
+        // 温和的软饱和（模拟 AGC 和扬声器削波），不是位深压缩
+        var drive = 1.4f + 2.4f * d;
+        var norm = 1f / (float)Math.Tanh(drive);
+        var hiss = 0.004f + 0.012f * d;
 
         for (var i = 0; i < count; i += channels)
         {
@@ -148,17 +152,16 @@ public sealed class RadioEffect : EffectBase
 
             x = _high.Process(x);
             x = _low.Process(x);
+            x = _low2.Process(x);
 
-            if (_holdCounter <= 0)
-            {
-                _held = x;
-                _holdCounter = holdMax;
-            }
-            _holdCounter--;
-            x = _held;
+            x = (float)Math.Tanh(x * drive) * norm * 0.75f;
 
-            x = (float)Math.Tanh(x * preGain) * postGain;
-            if (levels > 0) x = MathF.Round(x * levels) / levels;
+            // 信道底噪：轻微、带通后的沙沙声，是"无线电感"的关键
+            var white = (float)_random.NextDouble() * 2 - 1;
+            _hiss = _noiseFilter.Process(white);
+            x += _hiss * hiss;
+
+            x = Math.Clamp(x, -1f, 1f);
 
             for (var c = 0; c < channels; c++) buffer[offset + i + c] = x;
         }

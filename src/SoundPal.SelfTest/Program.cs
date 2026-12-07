@@ -37,6 +37,7 @@ internal static class Program
                 "seek" => SeekTest(),
                 "pause" => PauseTest(),
                 "monitor" => MonitorTest(),
+                "radio" => RadioTest(),
                 _ => Unknown(command)
             };
         }
@@ -301,6 +302,63 @@ internal static class Program
         return 0;
     }
 
+
+
+    // ------------------------------------------------------------------ radio
+
+    private static double ToneMagnitude(float[] buffer, int rate, double frequency, int offset, int count, int stride)
+    {
+        double re = 0, im = 0;
+        var frames = count / stride;
+        for (var f = 0; f < frames; f++)
+        {
+            var phase = 2 * Math.PI * frequency * f / rate;
+            var value = buffer[offset + f * stride];
+            re += value * Math.Cos(phase);
+            im += value * Math.Sin(phase);
+        }
+
+        return frames == 0 ? 0 : 2 * Math.Sqrt(re * re + im * im) / frames;
+    }
+
+    private static int RadioTest()
+    {
+        const int rate = 44100;
+        const int seconds = 3;
+        const float level = 0.3f;
+
+        // 440Hz（应保留）+ 5000Hz（通信频带外，应被砍掉）
+        var voice = new ToneProvider(440, rate, 2, level);
+        var high = new ToneProvider(5000, rate, 2, level);
+        var mix = new SimpleMixer(new ISampleProvider[] { voice, high });
+        var radio = new RadioEffect(mix) { Severity = 0.6f, Enabled = true };
+
+        var total = rate * 2 * seconds;
+        var output = new float[total];
+        var read = 0;
+        while (read < total)
+        {
+            var n = radio.Read(output, read, Math.Min(4096, total - read));
+            if (n <= 0) break;
+            read += n;
+        }
+
+        var start = rate * 2 * 1;      // 跳过前 1 秒，等滤波器稳定
+        var count = rate * 2;
+        var a440 = ToneMagnitude(output, rate, 440, start, count, 2);
+        var a5000 = ToneMagnitude(output, rate, 5000, start, count, 2);
+        var a1320 = ToneMagnitude(output, rate, 1320, start, count, 2);
+
+        var bandStop = a5000 / Math.Max(1e-9, a440);
+        var harmonic = a1320 / Math.Max(1e-9, a440);
+        var ok = a440 > 0.1 && bandStop < 0.10 && harmonic < 0.20;
+
+        Console.WriteLine(
+            $"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"radio\",\"tone440\":{a440:0.000}," +
+            $"\"tone5000\":{a5000:0.000},\"bandStopRatio\":{bandStop:0.0000}," +
+            $"\"harmonic1320\":{harmonic:0.0000}}}");
+        return 0;
+    }
 
     // ------------------------------------------------------------------ monitor
 

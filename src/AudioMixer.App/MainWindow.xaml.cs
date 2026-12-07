@@ -28,7 +28,7 @@ public partial class MainWindow : Window
     private bool _switching;
     private bool _autoAdvancing;
     private bool _userSeeking;
-    private bool _settingSourceUi;
+    private Track? _playingTrack;
     private int _deviceTicks;
     private string _deviceSignature = string.Empty;
     private string _lastEngineError = string.Empty;
@@ -72,8 +72,13 @@ public partial class MainWindow : Window
             if (startHidden) Hide();
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_settings.Passthrough && !_engine.IsRunning && !TryStartEngine(interactive: false))
+                if (!_settings.Passthrough || _engine.IsRunning) return;
+                if (!TryStartEngine(interactive: false))
+                {
                     TxStatus.Text = "待机直通未启动：" + _lastEngineError;
+                    return;
+                }
+                ApplySources();
             }), DispatcherPriority.Background);
         };
 
@@ -168,9 +173,6 @@ public partial class MainWindow : Window
         ChkPassthrough.IsChecked = s.Passthrough;
         ChkMinimize.IsChecked = s.MinimizeToTray;
         ChkAutostart.IsChecked = IsAutostartEnabled();
-
-        ChkProcess.IsChecked = s.SourceProcess;
-        ChkFile.IsChecked = s.SourceFile;
 
         _categories.Clear();
         _categories.AddRange(s.Categories.Count > 0 ? s.Categories : new List<PlaylistCategory> { new() });
@@ -272,8 +274,6 @@ public partial class MainWindow : Window
         s.MonitorDeviceId = (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id;
 
         SaveCurrentCategory();
-        s.SourceProcess = ChkProcess.IsChecked == true;
-        s.SourceFile = ChkFile.IsChecked == true;
         s.ProcessName = (CmbProcess.SelectedItem as ProcessItem)?.Name;
         s.Categories = _categories;
         s.ActiveCategory = _activeCategory;
@@ -315,7 +315,7 @@ public partial class MainWindow : Window
         var hadSource = _engine.HasSource;
         _engine.Stop();
         if (!TryStartEngine()) return;
-        if (hadSource) ApplySourceToEngine();
+        if (hadSource) ApplySources();
     }
 
     // ------------------------------------------------------------- processes
@@ -348,12 +348,13 @@ public partial class MainWindow : Window
             }
 
             items.Sort((a, b) => string.Compare(a.Display, b.Display, StringComparison.CurrentCultureIgnoreCase));
+            items.Insert(0, new ProcessItem(0, string.Empty, "（不抓取软件）"));
 
             CmbProcess.ItemsSource = items;
             var selected = !string.IsNullOrEmpty(selectName)
-                ? items.FirstOrDefault(i => string.Equals(i.Name, selectName, StringComparison.OrdinalIgnoreCase))
+                ? items.FirstOrDefault(i => i.Id > 0 && string.Equals(i.Name, selectName, StringComparison.OrdinalIgnoreCase))
                 : null;
-            CmbProcess.SelectedItem = selected ?? items.FirstOrDefault();
+            CmbProcess.SelectedItem = selected ?? items[0];
         }
         finally
         {
@@ -364,21 +365,7 @@ public partial class MainWindow : Window
     private void CmbProcess_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || _refreshingProcesses) return;
-        if (!_engine.IsRunning || !_engine.HasSource) return;
-        if (ChkProcess.IsChecked == true) ApplySourceToEngine();
-    }
-
-    private void UpdateSourceMode()
-    {
-        if (CmbProcess is not null) CmbProcess.IsEnabled = ChkProcess.IsChecked == true;
-    }
-
-    private void Source_Changed(object sender, RoutedEventArgs e)
-    {
-        UpdateSourceMode();
-        if (_loading || _settingSourceUi) return;
-        if (!_engine.IsRunning) return;
-        ApplySourceToEngine();
+        ApplySources();
     }
 
     // ------------------------------------------------------------- playlist
@@ -396,9 +383,6 @@ public partial class MainWindow : Window
         foreach (var file in dialog.FileNames) _playlist.Add(new Track(file));
         Renumber();
         if (LstPlaylist.SelectedIndex < 0) LstPlaylist.SelectedIndex = 0;
-        _settingSourceUi = true;
-        ChkFile.IsChecked = true;
-        _settingSourceUi = false;
         RefreshCategoryList();
         LoadDurations();
         UpdateTitle();
@@ -408,11 +392,13 @@ public partial class MainWindow : Window
     {
         var index = LstPlaylist.SelectedIndex;
         if (index < 0) return;
+        if (ReferenceEquals(_playingTrack, _playlist[index])) _playingTrack = null;
         _playlist.RemoveAt(index);
         Renumber();
         if (_playlist.Count > 0) LstPlaylist.SelectedIndex = Math.Min(index, _playlist.Count - 1);
         RefreshCategoryList();
         UpdateTitle();
+        ApplySources();
     }
 
     private void MoveUp_Click(object sender, RoutedEventArgs e)
@@ -439,30 +425,32 @@ public partial class MainWindow : Window
     {
         if (_switching) return;
         UpdateTitle();
-        if (_loading || _autoAdvancing) return;
-        if (_engine.IsRunning && _engine.HasSource && ChkFile.IsChecked == true) ApplySourceToEngine();
     }
 
     private void LstPlaylist_DoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (LstPlaylist.SelectedItem is null) return;
-        _settingSourceUi = true;
-        ChkFile.IsChecked = true;
-        _settingSourceUi = false;
-        if (!_engine.IsRunning && !TryStartEngine()) return;
-        ApplySourceToEngine();
+        if (LstPlaylist.SelectedItem is not Track track) return;
+        PlayTrack(track);
     }
 
     // ------------------------------------------------------------- transport
 
-    private void PlayTrack_Click(object sender, RoutedEventArgs e) => LstPlaylist_DoubleClick(sender, null!);
+    private void PlayTrack_Click(object sender, RoutedEventArgs e)
+    {
+        if (LstPlaylist.SelectedItem is Track track) PlayTrack(track);
+    }
+
+    private void PlayTrack(Track track)
+    {
+        _playingTrack = track;
+        if (!_engine.IsRunning && !TryStartEngine()) return;
+        ApplySources();
+    }
 
     private void StopTrack_Click(object sender, RoutedEventArgs e)
     {
-        if (!_engine.HasSource) return;
-        _engine.ClearSource();
-        BtnStart.Content = "开始混音";
-        TxStatus.Text = ChkPassthrough.IsChecked == true ? "待机直通中（只有麦克风）" : "已停止";
+        _playingTrack = null;
+        ApplySources();
     }
 
     private void NextTrack_Click(object sender, RoutedEventArgs e) => MoveSelection(1, wrap: true);
@@ -483,11 +471,8 @@ public partial class MainWindow : Window
         _autoAdvancing = true;
         LstPlaylist.SelectedIndex = index;
         _autoAdvancing = false;
-        _settingSourceUi = true;
-        ChkFile.IsChecked = true;
-        _settingSourceUi = false;
-        if (!_engine.IsRunning && !TryStartEngine()) return;
-        ApplySourceToEngine();
+
+        PlayTrack(_playlist[index]);
     }
 
     // ------------------------------------------------------------- categories
@@ -499,14 +484,10 @@ public partial class MainWindow : Window
         if (index < 0 || index == _activeCategory) return;
 
         SaveCurrentCategory();
-        if (_engine.HasSource && ChkFile.IsChecked == true)
-        {
-            _engine.ClearSource();
-            BtnStart.Content = "开始混音";
-            TxStatus.Text = "已切换分类（播放已停止）";
-        }
+        _playingTrack = null;
 
         LoadCategory(index);
+        ApplySources();
     }
 
     private void NewCategory_Click(object sender, RoutedEventArgs e)
@@ -608,40 +589,27 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplySourceToEngine()
+    private void ApplySources()
     {
+        if (_loading) return;
+
+        if (!_engine.IsRunning && !TryStartEngine(interactive: false)) return;
+
         try
         {
-            int? pid = null;
-            string? file = null;
-
-            if (ChkProcess.IsChecked == true)
-            {
-                if (CmbProcess.SelectedItem is not ProcessItem process)
-                    throw new InvalidOperationException("请选择一个正在运行的软件。");
-                pid = process.Id;
-            }
-
-            if (ChkFile.IsChecked == true)
-            {
-                if (LstPlaylist.SelectedItem is not Track track || !File.Exists(track.Path))
-                    throw new InvalidOperationException("请先在列表里选择一个音频文件。");
-                file = track.Path;
-            }
+            var process = CmbProcess.SelectedItem as ProcessItem;
+            int? pid = process is { Id: > 0 } ? process.Id : null;
+            var file = _playingTrack is not null && File.Exists(_playingTrack.Path) ? _playingTrack.Path : null;
 
             if (pid is null && file is null)
             {
-                _engine.ClearSource();
-                BtnStart.Content = "开始混音";
-                TxStatus.Text = ChkPassthrough.IsChecked == true ? "待机直通中（只有麦克风）" : "已停止";
+                if (_engine.HasSource) _engine.ClearSource();
+                UpdateStatus(pid, file);
                 return;
             }
 
             _engine.SetSource(pid, file);
-            BtnStart.Content = "停止混音";
-            TxStatus.Text = pid is not null && file is not null
-                ? "混音中：软件 + 本地音频 + 麦克风 → C"
-                : pid is not null ? "混音中：抓取软件 + 麦克风 → C" : "混音中：播放音频 + 麦克风 → C";
+            UpdateStatus(pid, file);
         }
         catch (Exception ex)
         {
@@ -649,26 +617,32 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BtnStart_Click(object sender, RoutedEventArgs e)
+    private void UpdateStatus(int? pid, string? file)
     {
-        if (_engine.HasSource)
-        {
-            _engine.ClearSource();
-            BtnStart.Content = "开始混音";
-            if (ChkPassthrough.IsChecked == true)
-            {
-                TxStatus.Text = "待机直通中（只有麦克风）";
-            }
-            else
-            {
-                _engine.Stop();
-                TxStatus.Text = "已停止";
-            }
-            return;
-        }
+        var capturing = pid is not null ? (CmbProcess.SelectedItem as ProcessItem)?.Name : null;
+        var playing = _playingTrack is not null ? _playingTrack.Name : null;
 
-        if (!_engine.IsRunning && !TryStartEngine()) return;
-        ApplySourceToEngine();
+        TxStatus.Text = (capturing, playing) switch
+        {
+            (null, null) => ChkPassthrough.IsChecked == true ? "待机直通中（只有麦克风）" : "已停止",
+            (not null, null) => $"抓取中：{capturing} + 麦克风 → C",
+            (null, not null) => $"播放中：{playing} + 麦克风 → C",
+            _ => $"混音中：{capturing} + {playing} + 麦克风 → C"
+        };
+    }
+
+    private void StopAll_Click(object sender, RoutedEventArgs e)
+    {
+        _playingTrack = null;
+        SelectNoProcess();
+        if (_engine.HasSource) _engine.ClearSource();
+        UpdateStatus(null, null);
+        if (ChkPassthrough.IsChecked != true) _engine.Stop();
+    }
+
+    private void SelectNoProcess()
+    {
+        if (CmbProcess.Items.Count > 0) CmbProcess.SelectedIndex = 0;
     }
 
     private void Passthrough_Changed(object sender, RoutedEventArgs e)
@@ -696,7 +670,7 @@ public partial class MainWindow : Window
 
     private void SldProgress_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (!_engine.HasSource || ChkFile.IsChecked != true) return;
+        if (!_engine.HasSource || _playingTrack is null) return;
         _userSeeking = true;
         SeekToPointer(e);
     }
@@ -800,7 +774,7 @@ public partial class MainWindow : Window
     {
         if (SldProgress is null) return;
         if (_userSeeking) return;
-        if (!_engine.HasSource || ChkFile.IsChecked != true)
+        if (!_engine.HasSource || _playingTrack is null)
         {
             SldProgress.Value = 0;
             TxTime.Text = "00:00 / 00:00";
@@ -820,7 +794,7 @@ public partial class MainWindow : Window
     private void AdvancePlaylistIfNeeded()
     {
         if (!_engine.IsRunning || !_engine.FileEnded) return;
-        if (ChkFile.IsChecked != true || _playlist.Count == 0) return;
+        if (_playingTrack is null || _playlist.Count == 0) return;
 
         _engine.ClearFileEnded();
         var mode = CurrentCategory?.Mode ?? "sequential";
@@ -845,19 +819,17 @@ public partial class MainWindow : Window
 
         if (next < 0 || next >= _playlist.Count)
         {
-            if (ChkPassthrough.IsChecked == true)
-            {
-                _engine.ClearSource();
-                BtnStart.Content = "开始混音";
-                TxStatus.Text = "列表已播完（直通中）";
-            }
+            _playingTrack = null;
+            ApplySources();
+            TxStatus.Text = "列表已播完";
             return;
         }
 
         _autoAdvancing = true;
         LstPlaylist.SelectedIndex = next;
         _autoAdvancing = false;
-        ApplySourceToEngine();
+        _playingTrack = _playlist[next];
+        ApplySources();
     }
 
     private int NextRandom(int current)

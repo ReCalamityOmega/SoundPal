@@ -23,16 +23,11 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- 模式 -->
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal">
-                        <CheckBox x:Name="ChkProcess" Content="抓外部软件" IsChecked="True"
-                                  VerticalAlignment="Center" Checked="Source_Changed" Unchecked="Source_Changed"/>
-                        <ComboBox x:Name="CmbProcess" Width="330" Margin="10,0,6,0" IsEditable="True"/>
-                        <Button Content="刷新列表" Padding="10,3" Click="RefreshProcesses_Click"/>
-                    </StackPanel>
-                    <CheckBox x:Name="ChkFile" Content="播放本地音频" Margin="0,7,0,0"
-                              Checked="Source_Changed" Unchecked="Source_Changed"/>
+                <!-- 抓取软件 -->
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="抓取软件" VerticalAlignment="Center" Foreground="#6B7280" Margin="2,0,8,0"/>
+                    <ComboBox x:Name="CmbProcess" Width="380" IsEditable="True"/>
+                    <Button Content="刷新列表" Padding="12,3" Margin="8,0,0,0" Click="RefreshProcesses_Click"/>
                 </StackPanel>
 
                 <!-- 分类 + 曲目 -->
@@ -271,8 +266,8 @@
             </Grid.RowDefinitions>
 
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="BtnStart" Content="开始混音" Style="{StaticResource PrimaryButton}" Click="BtnStart_Click"/>
-                <Button x:Name="BtnRecord" Content="录制 C（10 秒）" Padding="16,6" Margin="10,0,0,0" Click="BtnRecord_Click"/>
+                <Button x:Name="BtnStopAll" Content="全部停止" Click="StopAll_Click"/>
+                <Button x:Name="BtnRecord" Content="录制 C（10 秒）" Margin="10,0,0,0" Click="BtnRecord_Click"/>
                 <TextBlock x:Name="TxStatus" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="#666"
                            Text="待机：麦克风直通"/>
             </StackPanel>

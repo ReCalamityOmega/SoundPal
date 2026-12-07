@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="音频混音台" Height="860" Width="1400" MinWidth="1120" MinHeight="720"
         FontFamily="Microsoft YaHei UI" FontSize="13"
-        Background="#F5F6F8" WindowStartupLocation="CenterScreen">
+        Background="#F3F4F6" WindowStartupLocation="CenterScreen">
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -169,7 +169,7 @@
                     </Grid>
                 </GroupBox>
 
-                <GroupBox Header="效果（两路独立）" Padding="8" Margin="0,0,0,8">
+                <GroupBox Header="效果" Padding="8" Margin="0,0,0,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="58"/>
@@ -227,9 +227,9 @@
                 <GroupBox Header="音量与闪避" Padding="8" Margin="0,0,0,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="112"/>
+                            <ColumnDefinition Width="86"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="48"/>
+                            <ColumnDefinition Width="58"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -238,7 +238,7 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <TextBlock Text="音源 A（对方听到）" VerticalAlignment="Center"/>
+                        <TextBlock Text="音源 A" VerticalAlignment="Center"/>
                         <Slider x:Name="SldA" Grid.Column="1" Minimum="0" Maximum="1.5" Value="0.8" Margin="6,3" ValueChanged="Gain_Changed"/>
                         <TextBlock x:Name="TxSldA" Grid.Column="2" Text="0.80" TextAlignment="Right" VerticalAlignment="Center" Foreground="#666"/>
 
@@ -254,8 +254,8 @@
                             <CheckBox x:Name="ChkDuck" Content="说话时自动压低音源" IsChecked="True" VerticalAlignment="Center"
                                       Checked="Duck_Changed" Unchecked="Duck_Changed"/>
                             <TextBlock Text="深度" Margin="12,0,4,0" VerticalAlignment="Center"/>
-                            <Slider x:Name="SldDepth" Width="90" Minimum="0" Maximum="30" Value="10" ValueChanged="Duck_Changed"/>
-                            <TextBlock x:Name="TxDepth" Text="10 dB" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="#666"/>
+                            <Slider x:Name="SldDepth" Width="70" Minimum="0" Maximum="30" Value="10" ValueChanged="Duck_Changed"/>
+                            <TextBlock x:Name="TxDepth" Text="10 dB" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="#666" MinWidth="42"/>
                             <TextBlock x:Name="TxDuck" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#3B82F6"/>
                         </StackPanel>
                     </Grid>
@@ -271,7 +271,7 @@
             </Grid.RowDefinitions>
 
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="BtnStart" Content="开始混音" Padding="16,6" Click="BtnStart_Click"/>
+                <Button x:Name="BtnStart" Content="开始混音" Style="{StaticResource PrimaryButton}" Click="BtnStart_Click"/>
                 <Button x:Name="BtnRecord" Content="录制 C（10 秒）" Padding="16,6" Margin="10,0,0,0" Click="BtnRecord_Click"/>
                 <TextBlock x:Name="TxStatus" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="#666"
                            Text="待机：麦克风直通"/>
@@ -284,8 +284,6 @@
                           Checked="Autostart_Changed" Unchecked="Autostart_Changed"/>
                 <CheckBox x:Name="ChkMinimize" Content="关闭窗口时最小化到托盘" Margin="20,0,0,0" VerticalAlignment="Center"
                           Checked="Minimize_Changed" Unchecked="Minimize_Changed"/>
-                <TextBlock x:Name="TxHint" Margin="24,0,0,0" VerticalAlignment="Center" Foreground="#888" FontSize="11"
-                           Text="提示：软件音量决定对方听到多大；Windows 主音量只影响你自己。"/>
             </StackPanel>
         </Grid>
     </Grid>

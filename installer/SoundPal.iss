@@ -1,7 +1,12 @@
 ﻿#define MyAppName "SoundPal"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "SoundPal"
 #define MyAppExeName "SoundPal.exe"
+
+; 默认用 publish 目录里的 exe，可用 ISCC /DAppExePath=... 覆盖（避免运行中的程序锁住文件）
+#ifndef AppExePath
+  #define AppExePath "..\publish\SoundPal\SoundPal.exe"
+#endif
 
 [Setup]
 AppId={{AD85ED93-E1C0-4F47-9FBE-66674F6078FF}
@@ -30,7 +35,7 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
 
 [Files]
-Source: "..\publish\SoundPal\SoundPal.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppExePath}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\SoundPal"; Filename: "{app}\SoundPal.exe"

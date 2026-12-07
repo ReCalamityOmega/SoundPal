@@ -78,6 +78,7 @@ public sealed class AudioEngine : IDisposable
     private string? _currentFilePath;
     private VolumeSampleProvider? _micVolume;
     private VolumeSampleProvider? _sourceVolume;
+    private DistanceMuffleProvider? _sourceTone;
 
     private LevelTap? _micTap;
     private LevelTap? _sourceTap;
@@ -161,7 +162,11 @@ public sealed class AudioEngine : IDisposable
     public float SourceGain
     {
         get => _sourceVolume?.Volume ?? 1f;
-        set { if (_sourceVolume is not null) _sourceVolume.Volume = value; }
+        set
+        {
+            if (_sourceVolume is not null) _sourceVolume.Volume = value;
+            if (_sourceTone is not null) _sourceTone.Gain = value;
+        }
     }
 
     public float MonitorMixGain
@@ -266,8 +271,9 @@ public sealed class AudioEngine : IDisposable
         };
         _sourceTap = new LevelTap(SourceEffects);
         _sourceVolume = new VolumeSampleProvider(_sourceTap) { Volume = options.SourceGain };
+        _sourceTone = new DistanceMuffleProvider(_sourceVolume) { Gain = options.SourceGain };
 
-        _ducker = new DuckingProvider(_sourceVolume)
+        _ducker = new DuckingProvider(_sourceTone)
         {
             Enabled = options.DuckingEnabled,
             DepthDb = options.DuckDepthDb,
@@ -468,50 +474,91 @@ public sealed class AudioEngine : IDisposable
         }
     }
 
-    public void Stop()
-    {
-        _running = false;
-
-        lock (_sourceLock)
-        {
-            try { _processCapture?.Stop(); } catch { /* ignore */ }
-            _processCapture?.Dispose(); _processCapture = null;
-            _processBuffer = null;
-            _fileReader?.Dispose(); _fileReader = null;
+    public void Stop()
+
+    {
+
+        _running = false;
+
+
+
+        lock (_sourceLock)
+
+        {
+
+            try { _processCapture?.Stop(); } catch { /* ignore */ }
+
+            _processCapture?.Dispose(); _processCapture = null;
+
+            _processBuffer = null;
+
+            _fileReader?.Dispose(); _fileReader = null;
+
             _fileSeek = null;
             _currentProcessId = null;
             _currentFilePath = null;
-            _processSwitch?.SwitchTo(null);
-            _fileSwitch?.SwitchTo(null);
-        }
-
-        try { _micCapture?.StopRecording(); } catch { /* ignore */ }
-        try { _output?.Stop(); } catch { /* ignore */ }
-
-        lock (_monitorLock)
-        {
-            StopMonitor(ref _mixMonitorOut);
-            StopMonitor(ref _sourceMonitorOut);
-            _mixMonitorVolume = null;
-            _sourceMonitorVolume = null;
-            _mixTee = null;
-            _sourceTee = null;
-            _monitorDevice?.Dispose();
-            _monitorDevice = null;
-        }
-
-        _output?.Dispose(); _output = null;
-        _micCapture?.Dispose(); _micCapture = null;
-
-        _micBuffer = null;
-        _micTap = null; _sourceTap = null; _masterTap = null;
-        _micVolume = null; _sourceVolume = null;
-        _ducker = null; _mixer = null;
-        _processSwitch = null; _fileSwitch = null; _filePause = null;
-        SourceEffects = null; MicEffects = null;
-
-        _renderDevice?.Dispose(); _renderDevice = null;
-        _micDevice?.Dispose(); _micDevice = null;
+            _processSwitch?.SwitchTo(null);
+
+            _fileSwitch?.SwitchTo(null);
+
+        }
+
+
+
+        try { _micCapture?.StopRecording(); } catch { /* ignore */ }
+
+        try { _output?.Stop(); } catch { /* ignore */ }
+
+
+
+        lock (_monitorLock)
+
+        {
+
+            StopMonitor(ref _mixMonitorOut);
+
+            StopMonitor(ref _sourceMonitorOut);
+
+            _mixMonitorVolume = null;
+
+            _sourceMonitorVolume = null;
+
+            _mixTee = null;
+
+            _sourceTee = null;
+
+            _monitorDevice?.Dispose();
+
+            _monitorDevice = null;
+
+        }
+
+
+
+        _output?.Dispose(); _output = null;
+
+        _micCapture?.Dispose(); _micCapture = null;
+
+
+
+        _micBuffer = null;
+
+        _micTap = null; _sourceTap = null; _masterTap = null;
+
+        _micVolume = null; _sourceVolume = null;
+
+        _ducker = null; _mixer = null; _sourceTone = null;
+
+        _processSwitch = null; _fileSwitch = null; _filePause = null;
+
+        SourceEffects = null; MicEffects = null;
+
+
+
+        _renderDevice?.Dispose(); _renderDevice = null;
+
+        _micDevice?.Dispose(); _micDevice = null;
+
     }
 
     private static ISampleProvider ToEngineFormat(ISampleProvider provider)

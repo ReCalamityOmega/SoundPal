@@ -112,8 +112,13 @@ public sealed class RadioEffect : EffectBase
     private readonly Biquad _low = new();
     private readonly Biquad _low2 = new();
     private readonly Biquad _low3 = new();
+    private readonly Biquad _noiseLow = new();
+    private readonly Biquad _noiseHigh = new();
+    private readonly Random _random = new(4242);
     private float _severity = 0.5f;
     private float _envelope;
+    private float _noiseGate;
+    private float _noiseState;
 
     public RadioEffect(ISampleProvider source) : base(source) { }
 
@@ -140,7 +145,7 @@ public sealed class RadioEffect : EffectBase
         _low2.LowPass(rate, highCut, 0.72f);
         _low3.LowPass(rate, highCut, 0.72f);
 
-        // AGC：说话和喊叫出来一样响，这是“电台味”的核心
+        // AGC：说话和喊叫出来一样响，这是"电台味"的核心
         var attack = 1f - (float)Math.Exp(-1.0 / (rate * 0.004));
         var release = 1f - (float)Math.Exp(-1.0 / (rate * 0.120));
         var targetLevel = 0.30f - 0.08f * d;
@@ -148,6 +153,13 @@ public sealed class RadioEffect : EffectBase
 
         var drive = 1.6f + 1.8f * d;
         var norm = 1f / (float)Math.Tanh(drive);
+
+        // 轻微杂音：说话时出现，停下用 250ms 慢慢收尾，不会一下子掐断
+        _noiseHigh.HighPass(rate, 320f, 0.72f);
+        _noiseLow.LowPass(rate, 3600f, 0.72f);
+        var noiseLevel = 0.007f + 0.010f * d;
+        var noiseAttack = 1f - (float)Math.Exp(-1.0 / (rate * 0.015));
+        var noiseRelease = 1f - (float)Math.Exp(-1.0 / (rate * 0.250));
 
         for (var i = 0; i < count; i += channels)
         {
@@ -167,6 +179,17 @@ public sealed class RadioEffect : EffectBase
             x *= gain;
 
             x = (float)Math.Tanh(x * drive) * norm;
+
+            var noiseTarget = Math.Clamp(_envelope * 22f, 0f, 1f);
+            _noiseGate += (noiseTarget - _noiseGate) * (noiseTarget > _noiseGate ? noiseAttack : noiseRelease);
+            if (_noiseGate > 0.002f)
+            {
+                var white = (float)_random.NextDouble() * 2 - 1;
+                var band = _noiseLow.Process(_noiseHigh.Process(white));
+                _noiseState = _noiseState * 0.90f + band * 0.10f;
+                x += _noiseState * noiseLevel * _noiseGate;
+            }
+
             x = Math.Clamp(x, -1f, 1f);
 
             for (var c = 0; c < channels; c++) buffer[offset + i + c] = x;

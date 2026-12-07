@@ -1206,7 +1206,7 @@ public partial class MainWindow : Window
         _engine.SetDucking(
             ChkDuck.IsChecked == true,
             (float)SldDepth.Value,
-            -35f, 80f, 400f, 1200f);
+            -35f, 60f, 1400f, 1800f);
         SaveSoon();
     }
 

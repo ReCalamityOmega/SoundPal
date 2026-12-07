@@ -48,10 +48,15 @@
 
                     <ListBox x:Name="LstCategories" Grid.Row="1" Width="182" MinHeight="120"
                              HorizontalAlignment="Left" VerticalAlignment="Stretch" DisplayMemberPath="Display"
+                             AllowDrop="True" DragOver="Categories_DragOver" Drop="Categories_Drop"
                              SelectionChanged="Category_Changed"/>
 
                     <ListView x:Name="LstPlaylist" Grid.Row="1" Grid.Column="1" Margin="8,0,0,0" MinHeight="120"
                               VerticalAlignment="Stretch"
+                              AllowDrop="True"
+                              PreviewMouseLeftButtonDown="LstPlaylist_PreviewMouseLeftButtonDown"
+                              PreviewMouseMove="LstPlaylist_PreviewMouseMove"
+                              DragOver="Playlist_DragOver" Drop="Playlist_Drop"
                               MouseDoubleClick="LstPlaylist_DoubleClick"
                               SelectionChanged="LstPlaylist_SelectionChanged">
                         <ListView.View>

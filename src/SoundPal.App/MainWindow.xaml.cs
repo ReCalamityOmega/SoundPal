@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using SoundPal.Core;
 using Microsoft.Win32;
@@ -379,12 +380,205 @@ public partial class MainWindow : Window
         };
 
         if (dialog.ShowDialog(this) != true) return;
-        foreach (var file in dialog.FileNames) _playlist.Add(new Track(file));
+        AddFilesToPlaylist(dialog.FileNames);
+    }
+
+    // ------------------------------------------------------------- 拖拽
+
+    private const string TrackFormat = "SoundPal.Track";
+
+    private static readonly string[] AudioExtensions =
+        { ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".wma" };
+
+    private Point _dragOrigin;
+    private Track? _pendingDrag;
+
+    private static bool IsAudioFile(string path) =>
+        AudioExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    private void AddFilesToPlaylist(IEnumerable<string> files, int insertAt = -1)
+    {
+        var added = files
+            .Where(File.Exists)
+            .Where(IsAudioFile)
+            .Where(f => _playlist.All(t => !string.Equals(t.Path, f, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (added.Count == 0) return;
+
+        var index = insertAt < 0 || insertAt > _playlist.Count ? _playlist.Count : insertAt;
+        foreach (var file in added)
+        {
+            _playlist.Insert(Math.Min(index, _playlist.Count), new Track(file));
+            index++;
+        }
+
         Renumber();
         if (LstPlaylist.SelectedIndex < 0) LstPlaylist.SelectedIndex = 0;
         RefreshCategoryList();
         LoadDurations();
         UpdateTitle();
+        SaveCurrentCategory();
+    }
+
+    /// <summary>从鼠标位置找到列表项绑定的数据。</summary>
+    private static object? ItemUnder(DependencyObject? source, ItemsControl list)
+    {
+        while (source is not null && source is not ListViewItem && source is not ListBoxItem)
+        {
+            if (source is ContentElement content)
+            {
+                source = ContentOperations.GetParent(content) ?? (content as FrameworkContentElement)?.Parent;
+                continue;
+            }
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return source switch
+        {
+            ListViewItem viewItem => viewItem.DataContext,
+            ListBoxItem boxItem => boxItem.DataContext,
+            _ => null
+        };
+    }
+
+    private void LstPlaylist_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        _dragOrigin = e.GetPosition(null);
+        _pendingDrag = ItemUnder(e.OriginalSource as DependencyObject, LstPlaylist) as Track;
+    }
+
+    private void LstPlaylist_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_pendingDrag is null || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
+
+        var position = e.GetPosition(null);
+        if (Math.Abs(position.X - _dragOrigin.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(position.Y - _dragOrigin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+        var track = _pendingDrag;
+        _pendingDrag = null;
+        DragDrop.DoDragDrop(LstPlaylist, new DataObject(TrackFormat, track), DragDropEffects.Move);
+    }
+
+    private void Playlist_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = HasDroppableData(e) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private static bool HasDroppableData(DragEventArgs e) =>
+        e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(TrackFormat);
+
+    private void Playlist_Drop(object sender, DragEventArgs e)
+    {
+        var index = DropIndex(e);
+
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            AddFilesToPlaylist(files, index);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetData(TrackFormat) is Track track)
+        {
+            MoveWithinPlaylist(track, index);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>落点在列表项的上半部分就插到它前面，下半部分插到它后面。</summary>
+    private int DropIndex(DragEventArgs e)
+    {
+        var target = ItemUnder(e.OriginalSource as DependencyObject, LstPlaylist) as Track;
+        if (target is null) return _playlist.Count;
+
+        var index = _playlist.IndexOf(target);
+        if (index < 0) return _playlist.Count;
+
+        if (LstPlaylist.ItemContainerGenerator.ContainerFromItem(target) is ListViewItem item)
+        {
+            var position = e.GetPosition(item);
+            if (position.Y > item.ActualHeight / 2) index++;
+        }
+
+        return index;
+    }
+
+    private void MoveWithinPlaylist(Track track, int index)
+    {
+        var from = _playlist.IndexOf(track);
+        if (from < 0) return;
+
+        if (index > from) index--;
+        index = Math.Clamp(index, 0, _playlist.Count - 1);
+        if (index == from) return;
+
+        _playlist.RemoveAt(from);
+        _playlist.Insert(index, track);
+        Renumber();
+        LstPlaylist.SelectedItem = track;
+        SaveCurrentCategory();
+    }
+
+    private void Categories_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = HasDroppableData(e) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Categories_Drop(object sender, DragEventArgs e)
+    {
+        if (ItemUnder(e.OriginalSource as DependencyObject, LstCategories) is not CategoryItem target) return;
+
+        // 外部文件：直接导入到这个分类
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            var added = files.Where(File.Exists).Where(IsAudioFile).ToList();
+            if (added.Count == 0) return;
+
+            if (target.Index == _activeCategory)
+            {
+                AddFilesToPlaylist(added);
+            }
+            else
+            {
+                RefreshCategoryList();
+                _categories[target.Index].Tracks = _categories[target.Index].Tracks
+                    .Concat(added)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                RefreshCategoryList();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        // 曲目：移动到另一个分类
+        if (e.Data.GetData(TrackFormat) is Track track)
+        {
+            if (target.Index == _activeCategory) return;
+
+            var from = _playlist.IndexOf(track);
+            if (from < 0) return;
+
+            _playlist.RemoveAt(from);
+            Renumber();
+            RefreshCategoryList();
+
+            var destination = _categories[target.Index];
+            destination.Tracks = destination.Tracks
+                .Concat(new[] { track.Path })
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            RefreshCategoryList();
+            UpdateTitle();
+            e.Handled = true;
+        }
     }
 
     private void RemoveTrack_Click(object sender, RoutedEventArgs e)

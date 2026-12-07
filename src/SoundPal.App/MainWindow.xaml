@@ -100,8 +100,7 @@
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0">
                         <Button Content="⏮" Padding="10,3" Margin="0,0,4,0" Click="PrevTrack_Click"/>
-                        <Button Content="▶" Padding="10,3" Margin="0,0,4,0" Click="PlayTrack_Click"/>
-                        <Button x:Name="BtnPause" Content="⏸" Padding="10,3" Margin="0,0,4,0" Click="PauseTrack_Click"/>
+                        <Button x:Name="BtnPlayPause" Content="▶" Padding="10,3" Margin="0,0,4,0" Click="PlayPause_Click"/>
                         <Button Content="⏹" Padding="10,3" Margin="0,0,4,0" Click="StopTrack_Click"/>
                         <Button Content="⏭" Padding="10,3" Click="NextTrack_Click"/>
                     </StackPanel>

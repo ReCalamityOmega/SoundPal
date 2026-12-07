@@ -227,7 +227,18 @@ public sealed class AudioEngine : IDisposable
         // ---- source A slot: process capture + local file can run together ----
         _processSwitch = new SwitchableSampleProvider();
         _fileSwitch = new SwitchableSampleProvider();
-        var sourceMix = new SimpleMixer(new ISampleProvider[] { _processSwitch, _fileSwitch });
+
+        // 本地监听取的是「本地音频的原始信号」：不进效果链、不被闪避压低、不吃音源音量。
+        // 只监听文件这一路，抓取的软件声音不重复监听（否则会和软件本体叠成两遍）。
+        var monitorOn = !string.IsNullOrWhiteSpace(options.MonitorDeviceId);
+        ISampleProvider fileFeed = _fileSwitch;
+        if (monitorOn)
+        {
+            _tee = new TeeSampleProvider(_fileSwitch, TimeSpan.FromMilliseconds(500));
+            fileFeed = _tee;
+        }
+
+        var sourceMix = new SimpleMixer(new ISampleProvider[] { _processSwitch, fileFeed });
 
         SourceEffects = new EffectChain(sourceMix)
         {
@@ -251,17 +262,8 @@ public sealed class AudioEngine : IDisposable
             ReleaseMs = options.DuckReleaseMs,
             DetectorDb = () => _micTap?.PeakDb ?? -96f
         };
-        // 监听从「音源」这一路取（效果 + 音量 + 闪避之后），不含麦克风，避免自己听到自己
-        var monitorOn = !string.IsNullOrWhiteSpace(options.MonitorDeviceId);
-        if (monitorOn)
-        {
-            _tee = new TeeSampleProvider(_ducker, TimeSpan.FromMilliseconds(500));
-            inputs.Add(_tee);
-        }
-        else
-        {
-            inputs.Add(_ducker);
-        }
+        // 监听从「本地音频」这一路取（效果 / 闪避 / 音源音量之前），所以听起来就是原曲
+        inputs.Add(_ducker);
 
         // ---- mix + render --------------------------------------------------
         _mixer = new SimpleMixer(inputs);

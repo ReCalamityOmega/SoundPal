@@ -660,40 +660,45 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------- transport
 
-    private void PlayTrack_Click(object sender, RoutedEventArgs e)
-    {
-        if (LstPlaylist.SelectedItem is Track track) PlayTrack(track);
-    }
 
     private void PlayTrack(Track track)
     {
         _playingTrack = track;
-        SetPauseUi(false);
         if (!_engine.IsRunning && !TryStartEngine()) return;
         ApplySources();
+        UpdatePlayButton();
     }
 
     private void StopTrack_Click(object sender, RoutedEventArgs e)
     {
         _playingTrack = null;
-        SetPauseUi(false);
         ApplySources();
+        UpdatePlayButton();
     }
 
-    private void PauseTrack_Click(object sender, RoutedEventArgs e)
+    /// <summary>一个键管三件事：没在放就放选中曲目，在放就暂停，暂停中就继续。</summary>
+    private void PlayPause_Click(object sender, RoutedEventArgs e)
     {
-        if (_playingTrack is null) return;
+        if (_playingTrack is not null && _engine.HasSource)
+        {
+            var paused = !_engine.IsFilePaused;
+            _engine.SetFilePaused(paused);
+            UpdatePlayButton();
 
-        var paused = !_engine.IsFilePaused;
-        _engine.SetFilePaused(paused);
-        SetPauseUi(paused);
+            TxStatus.Text = paused
+                ? $"已暂停：{_playingTrack.Name}（麦克风照常直通）"
+                : $"播放中：{_playingTrack.Name} + 麦克风 → C";
+            return;
+        }
 
-        TxStatus.Text = paused
-            ? $"已暂停：{_playingTrack.Name}（麦克风照常直通）"
-            : $"播放中：{_playingTrack.Name} + 麦克风 → C";
+        if (LstPlaylist.SelectedItem is Track track) PlayTrack(track);
     }
 
-    private void SetPauseUi(bool paused) => BtnPause.Content = paused ? "▶" : "⏸";
+    private void UpdatePlayButton()
+    {
+        var playing = _playingTrack is not null && _engine.HasSource && !_engine.IsFilePaused;
+        if (BtnPlayPause is not null) BtnPlayPause.Content = playing ? "⏸" : "▶";
+    }
 
     private void Monitor_Toggled(object sender, RoutedEventArgs e)
     {
@@ -872,7 +877,7 @@ public partial class MainWindow : Window
             else
             {
                 await Task.Run(() => _engine.SetSource(pid, file));
-                SetPauseUi(false);
+                UpdatePlayButton();
             }
 
             UpdateStatus(pid, file);

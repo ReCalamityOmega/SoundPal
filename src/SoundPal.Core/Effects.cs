@@ -158,8 +158,8 @@ public sealed class RadioEffect : EffectBase
         var hissLevel = 0.010f + 0.022f * d;
 
         // 底噪用慢速包络门控：说话期间保持连续，安静后缓缓淡出
-        var hissAttack = 1f - (float)Math.Exp(-1.0 / (rate * 0.050));
-        var hissRelease = 1f - (float)Math.Exp(-1.0 / (rate * 0.500));
+        var hissAttack = 1f - (float)Math.Exp(-1.0 / (rate * 0.015));
+        var hissRelease = 1f - (float)Math.Exp(-1.0 / (rate * 0.090));
 
         for (var i = 0; i < count; i += channels)
         {
@@ -181,7 +181,7 @@ public sealed class RadioEffect : EffectBase
             x = (float)Math.Tanh(x * drive) * norm;
 
             // 轻微沙沙声：慢速门控，说话时连续不断，安静后淡出
-            var target = Math.Clamp(_envelope * 18f, 0f, 1f);
+            var target = Math.Clamp(_envelope * 30f, 0f, 1f);
             _hissGate += (target - _hissGate) * (target > _hissGate ? hissAttack : hissRelease);
             if (_hissGate > 0.002f)
             {

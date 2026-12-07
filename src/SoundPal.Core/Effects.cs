@@ -113,18 +113,10 @@ public sealed class RadioEffect : EffectBase
     private readonly Biquad _low2 = new();
     private readonly Biquad _low3 = new();
     private readonly Biquad _noiseFilter = new();
-    private readonly Biquad _clickFilter = new();
     private readonly Random _random = new(4242);
     private float _severity = 0.5f;
     private float _hiss;
     private float _envelope;
-
-    // 静噪门（squelch）状态：说话才打开，静音就关掉——这是对讲机咔哒感的来源
-    private bool _open;
-    private int _holdSamples;
-    private int _silenceSamples;
-    private float _clickGain;
-    private float _tailGain;
 
     public RadioEffect(ISampleProvider source) : base(source) { }
 
@@ -140,18 +132,19 @@ public sealed class RadioEffect : EffectBase
         var channels = WaveFormat.Channels;
         var rate = WaveFormat.SampleRate;
 
-        // 滑块 0~1 对应内部强度 0~2：滑块 0.5 就是旧版的最大值，1.0 是原来的两倍
+        // 滑块 0~1 对应内部强度 0~2
         var d = _severity * 2f;
 
+        // 通信频带：比之前更闷一点，高频收得更紧
         var lowCut = 400f + 120f * d;      // 400 Hz -> 640 Hz
-        var highCut = 3000f - 500f * d;    // 3000 Hz -> 2000 Hz
+        var highCut = 2800f - 600f * d;    // 2800 Hz -> 1600 Hz
         _high.HighPass(rate, lowCut, 0.72f);
         _low.LowPass(rate, highCut, 0.72f);
         _low2.LowPass(rate, highCut, 0.72f);
         _low3.LowPass(rate, highCut, 0.72f);
         _noiseFilter.LowPass(rate, 2400f, 0.7f);
-        _clickFilter.HighPass(rate, 900f, 0.8f);
 
+        // AGC：说话和喊叫出来一样响，这是“电台味”的核心
         var attack = 1f - (float)Math.Exp(-1.0 / (rate * 0.004));
         var release = 1f - (float)Math.Exp(-1.0 / (rate * 0.120));
         var targetLevel = 0.30f - 0.08f * d;
@@ -159,14 +152,7 @@ public sealed class RadioEffect : EffectBase
 
         var drive = 1.6f + 1.8f * d;
         var norm = 1f / (float)Math.Tanh(drive);
-        var hissLevel = 0.006f + 0.016f * d;
-
-        // 静噪门参数
-        var openThreshold = 0.006f;
-        var closeThreshold = 0.0030f;
-        _holdSamples = (int)(rate * 0.22);
-        var clickDecay = (float)Math.Exp(-1.0 / (rate * 0.004));   // 约 4ms
-        var tailDecay = (float)Math.Exp(-1.0 / (rate * 0.120));    // 约 120ms 余音
+        var hissLevel = 0.008f + 0.020f * d;
 
         for (var i = 0; i < count; i += channels)
         {
@@ -187,60 +173,10 @@ public sealed class RadioEffect : EffectBase
 
             x = (float)Math.Tanh(x * drive) * norm;
 
-            // ---- 静噪门：开合各来一下咔哒 ----
-            if (!_open)
+            // 轻微沙沙声：只在有声音的时候出现，安静时完全干净
+            var gate = Math.Clamp(_envelope * 16f, 0f, 1f);
+            if (gate > 0.001f)
             {
-                if (_envelope > openThreshold)
-                {
-                    _open = true;
-                    _silenceSamples = 0;
-                    _clickGain = 0.30f + 0.12f * d;   // 开门的“咔”
-                }
-            }
-            else
-            {
-                if (_envelope < closeThreshold)
-                {
-                    _silenceSamples++;
-                    if (_silenceSamples > _holdSamples)
-                    {
-                        _open = false;
-                        _tailGain = 0.10f + 0.06f * d;  // 关门后的尾音
-                        _clickGain += 0.18f;            // 关门的“哒”
-                    }
-                }
-                else
-                {
-                    _silenceSamples = 0;
-                }
-            }
-
-            if (!_open) x = 0f;
-
-            // 咔哒/尾音：带通噪声，短促
-            if (_clickGain > 0.0005f)
-            {
-                var white = (float)_random.NextDouble() * 2 - 1;
-                x += _clickFilter.Process(white) * _clickGain;
-                _clickGain *= clickDecay;
-            }
-            else
-            {
-                _clickGain = 0f;
-            }
-
-            if (_tailGain > 0.0005f)
-            {
-                var white = (float)_random.NextDouble() * 2 - 1;
-                _hiss = _noiseFilter.Process(white);
-                x += _hiss * _tailGain;
-                _tailGain *= tailDecay;
-            }
-
-            // 说话时的信道底噪（安静时不出声）
-            if (_open && _envelope > 0.001f)
-            {
-                var gate = Math.Clamp(_envelope * 14f, 0f, 1f);
                 var white = (float)_random.NextDouble() * 2 - 1;
                 _hiss = _noiseFilter.Process(white);
                 x += _hiss * hissLevel * gate;

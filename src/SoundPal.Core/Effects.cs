@@ -113,14 +113,22 @@ public sealed class RadioEffect : EffectBase
     private readonly Biquad _low2 = new();
     private readonly Biquad _low3 = new();
     private readonly Biquad _noiseFilter = new();
+    private readonly Biquad _clickFilter = new();
     private readonly Random _random = new(4242);
-    private float _severity = 0.6f;
+    private float _severity = 0.5f;
     private float _hiss;
     private float _envelope;
 
+    // 静噪门（squelch）状态：说话才打开，静音就关掉——这是对讲机咔哒感的来源
+    private bool _open;
+    private int _holdSamples;
+    private int _silenceSamples;
+    private float _clickGain;
+    private float _tailGain;
+
     public RadioEffect(ISampleProvider source) : base(source) { }
 
-    /// <summary>0 = 近处、干净的电台，1 = 等于旧版的两倍强度（0.5 即旧版最大）。</summary>
+    /// <summary>0 = 近处、干净的电台，1 = 等于旧版两倍强度（0.5 即旧版最大）。</summary>
     public float Severity
     {
         get => _severity;
@@ -135,16 +143,15 @@ public sealed class RadioEffect : EffectBase
         // 滑块 0~1 对应内部强度 0~2：滑块 0.5 就是旧版的最大值，1.0 是原来的两倍
         var d = _severity * 2f;
 
-        // 通信频带：掐掉低频，多级低通做成陡峭的高频滚降
-        var lowCut = 400f + 120f * d;      // 400 Hz -> 520 Hz
-        var highCut = 3000f - 500f * d;    // 3000 Hz -> 2500 Hz
+        var lowCut = 400f + 120f * d;      // 400 Hz -> 640 Hz
+        var highCut = 3000f - 500f * d;    // 3000 Hz -> 2000 Hz
         _high.HighPass(rate, lowCut, 0.72f);
         _low.LowPass(rate, highCut, 0.72f);
         _low2.LowPass(rate, highCut, 0.72f);
-        _low3.LowPass(rate, highCut, 0.72f);   // 三级滚降，频带外基本听不到
+        _low3.LowPass(rate, highCut, 0.72f);
         _noiseFilter.LowPass(rate, 2400f, 0.7f);
+        _clickFilter.HighPass(rate, 900f, 0.8f);
 
-        // AGC/限幅：对讲机最像的地方——说话和喊叫出来一样响
         var attack = 1f - (float)Math.Exp(-1.0 / (rate * 0.004));
         var release = 1f - (float)Math.Exp(-1.0 / (rate * 0.120));
         var targetLevel = 0.30f - 0.08f * d;
@@ -153,6 +160,13 @@ public sealed class RadioEffect : EffectBase
         var drive = 1.6f + 1.8f * d;
         var norm = 1f / (float)Math.Tanh(drive);
         var hissLevel = 0.006f + 0.016f * d;
+
+        // 静噪门参数
+        var openThreshold = 0.006f;
+        var closeThreshold = 0.0030f;
+        _holdSamples = (int)(rate * 0.22);
+        var clickDecay = (float)Math.Exp(-1.0 / (rate * 0.004));   // 约 4ms
+        var tailDecay = (float)Math.Exp(-1.0 / (rate * 0.120));    // 约 120ms 余音
 
         for (var i = 0; i < count; i += channels)
         {
@@ -165,21 +179,68 @@ public sealed class RadioEffect : EffectBase
             x = _low2.Process(x);
             x = _low3.Process(x);
 
-            // 包络跟踪
             var level = Math.Abs(x);
             _envelope += (level - _envelope) * (level > _envelope ? attack : release);
 
-            // 把声音拉到一个固定响度（这就是“电台味”的核心）
             var gain = Math.Clamp(targetLevel / Math.Max(_envelope, 1e-4f), 0.35f, maxGain);
             x *= gain;
 
-            // 扬声器/前级的软削波
             x = (float)Math.Tanh(x * drive) * norm;
 
-            // 底噪只在有声音的时候出现（相当于静噪门），安静时完全干净
-            var gate = Math.Clamp(_envelope * 14f, 0f, 1f);
-            if (gate > 0.001f)
+            // ---- 静噪门：开合各来一下咔哒 ----
+            if (!_open)
             {
+                if (_envelope > openThreshold)
+                {
+                    _open = true;
+                    _silenceSamples = 0;
+                    _clickGain = 0.30f + 0.12f * d;   // 开门的“咔”
+                }
+            }
+            else
+            {
+                if (_envelope < closeThreshold)
+                {
+                    _silenceSamples++;
+                    if (_silenceSamples > _holdSamples)
+                    {
+                        _open = false;
+                        _tailGain = 0.10f + 0.06f * d;  // 关门后的尾音
+                        _clickGain += 0.18f;            // 关门的“哒”
+                    }
+                }
+                else
+                {
+                    _silenceSamples = 0;
+                }
+            }
+
+            if (!_open) x = 0f;
+
+            // 咔哒/尾音：带通噪声，短促
+            if (_clickGain > 0.0005f)
+            {
+                var white = (float)_random.NextDouble() * 2 - 1;
+                x += _clickFilter.Process(white) * _clickGain;
+                _clickGain *= clickDecay;
+            }
+            else
+            {
+                _clickGain = 0f;
+            }
+
+            if (_tailGain > 0.0005f)
+            {
+                var white = (float)_random.NextDouble() * 2 - 1;
+                _hiss = _noiseFilter.Process(white);
+                x += _hiss * _tailGain;
+                _tailGain *= tailDecay;
+            }
+
+            // 说话时的信道底噪（安静时不出声）
+            if (_open && _envelope > 0.001f)
+            {
+                var gate = Math.Clamp(_envelope * 14f, 0f, 1f);
                 var white = (float)_random.NextDouble() * 2 - 1;
                 _hiss = _noiseFilter.Process(white);
                 x += _hiss * hissLevel * gate;

@@ -170,7 +170,8 @@ internal static class Program
                 MonitorDeviceId = options.TryGetValue("monitor", out var monitorFragment)
                     ? AudioDevices.Find(AudioDevices.Render(), monitorFragment)?.Id
                     : null,
-                MonitorGain = GetInt(options, "mongain", 100) / 100f,
+                MonitorMixEnabled = true,
+                MonitorMixGain = GetInt(options, "mongain", 100) / 100f,
                 DuckingEnabled = false
             });
             Thread.Sleep(seconds * 1000);

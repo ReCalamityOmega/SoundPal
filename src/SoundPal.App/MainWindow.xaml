@@ -79,6 +79,15 @@
                         <Button Content="↑" Padding="8,2" Margin="0,0,4,4" Click="MoveUp_Click"/>
                         <Button Content="↓" Padding="8,2" Margin="0,0,4,4" Click="MoveDown_Click"/>
                     </WrapPanel>
+                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal"
+                                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,2,0">
+                        <CheckBox x:Name="ChkSourceMonitor" Content="本地试听" VerticalAlignment="Center"
+                                  Checked="SourceMonitor_Toggled" Unchecked="SourceMonitor_Toggled"/>
+                        <Slider x:Name="SldSourceMon" Width="70" Minimum="0" Maximum="1.5" Value="1"
+                                Margin="8,0,0,0" VerticalAlignment="Center" ValueChanged="SourceMonitorVolume_Changed"/>
+                        <TextBlock x:Name="TxSourceMon" Text="1.00" Margin="6,0,0,0" VerticalAlignment="Center"
+                                   Foreground="#666" MinWidth="34"/>
+                    </StackPanel>
                 </Grid>
 
                 <!-- 进度条 -->
@@ -138,7 +147,7 @@
                         <TextBlock Grid.Row="2" Text="录制设备" VerticalAlignment="Center"/>
                         <ComboBox x:Name="CmbRec" Grid.Row="2" Grid.Column="1" Margin="0,2"/>
 
-                        <CheckBox x:Name="ChkMonitor" Content="本地监听" Grid.Row="3" VerticalAlignment="Center"
+                        <CheckBox x:Name="ChkMonitor" Content="监听混音" Grid.Row="3" VerticalAlignment="Center"
                                   Checked="Monitor_Toggled" Unchecked="Monitor_Toggled"/>
                         <ComboBox x:Name="CmbMonitor" Grid.Row="3" Grid.Column="1" Margin="0,2"/>
                     </Grid>
@@ -248,7 +257,7 @@
                         <Slider x:Name="SldB" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1.5" Value="1" Margin="6,3" ValueChanged="Gain_Changed"/>
                         <TextBlock x:Name="TxSldB" Grid.Row="1" Grid.Column="2" Text="1.00" TextAlignment="Right" VerticalAlignment="Center" Foreground="#666"/>
 
-                        <TextBlock Grid.Row="2" Text="本地监听音量" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Row="2" Text="监听音量" VerticalAlignment="Center"/>
                         <Slider x:Name="SldMon" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1.5" Value="1" Margin="6,3" ValueChanged="Monitor_Changed"/>
                         <TextBlock x:Name="TxSldMon" Grid.Row="2" Grid.Column="2" Text="1.00" TextAlignment="Right" VerticalAlignment="Center" Foreground="#666"/>
 

@@ -12,9 +12,16 @@ public sealed class EngineOptions
     public required string MicDeviceId { get; set; }
     public required string RenderDeviceId { get; set; }
 
-    /// <summary>Optional local monitor device (usually the headphones). Null = monitoring off.</summary>
+    /// <summary>监听设备（通常是耳机）。留空则用系统默认输出。</summary>
     public string? MonitorDeviceId { get; set; }
-    public float MonitorGain { get; set; } = 1.0f;
+
+    /// <summary>监听最终混音（对方听到的内容）。</summary>
+    public bool MonitorMixEnabled { get; set; }
+    public float MonitorMixGain { get; set; } = 1.0f;
+
+    /// <summary>监听本地音源原始信号（不带效果、不被闪避压低）。</summary>
+    public bool MonitorSourceEnabled { get; set; }
+    public float MonitorSourceGain { get; set; } = 1.0f;
 
     public float SourceGain { get; set; } = 1.0f;
     public float MicGain { get; set; } = 1.0f;
@@ -78,10 +85,14 @@ public sealed class AudioEngine : IDisposable
     private SimpleMixer? _mixer;
     private WasapiOut? _output;
 
+    private readonly object _monitorLock = new();
     private MMDevice? _monitorDevice;
-    private WasapiOut? _monitorOut;
-    private TeeSampleProvider? _tee;
-    private VolumeSampleProvider? _monitorVolume;
+    private WasapiOut? _mixMonitorOut;
+    private WasapiOut? _sourceMonitorOut;
+    private TeeSampleProvider? _mixTee;
+    private TeeSampleProvider? _sourceTee;
+    private VolumeSampleProvider? _mixMonitorVolume;
+    private VolumeSampleProvider? _sourceMonitorVolume;
 
     private volatile bool _running;
     private volatile bool _fileEnded;
@@ -130,8 +141,8 @@ public sealed class AudioEngine : IDisposable
     public float OutputLevelDb => _masterTap?.PeakDb ?? -96f;
     public float PreClipLevelDb => _mixer?.PreClipPeakDb ?? -96f;
     public float DuckGainDb => _ducker?.CurrentGainDb ?? 0f;
-    public bool IsMonitoring => _monitorOut is not null;
-    public long MonitorSamples => _tee?.BranchSamples ?? 0;
+    public bool IsMonitoring => _mixMonitorOut is not null || _sourceMonitorOut is not null;
+    public long MonitorSamples => _mixTee?.BranchSamples ?? 0;
 
     public EffectChain? SourceEffects { get; private set; }
     public EffectChain? MicEffects { get; private set; }
@@ -148,10 +159,16 @@ public sealed class AudioEngine : IDisposable
         set { if (_sourceVolume is not null) _sourceVolume.Volume = value; }
     }
 
-    public float MonitorGain
+    public float MonitorMixGain
     {
-        get => _monitorVolume?.Volume ?? 1f;
-        set { if (_monitorVolume is not null) _monitorVolume.Volume = value; }
+        get => _mixMonitorVolume?.Volume ?? 1f;
+        set { if (_mixMonitorVolume is not null) _mixMonitorVolume.Volume = value; }
+    }
+
+    public float MonitorSourceGain
+    {
+        get => _sourceMonitorVolume?.Volume ?? 1f;
+        set { if (_sourceMonitorVolume is not null) _sourceMonitorVolume.Volume = value; }
     }
 
     public void SetDucking(bool enabled, float depthDb, float thresholdDb, float attackMs, float holdMs, float releaseMs)
@@ -229,16 +246,9 @@ public sealed class AudioEngine : IDisposable
         _fileSwitch = new SwitchableSampleProvider();
 
         // 本地监听取的是「本地音频的原始信号」：不进效果链、不被闪避压低、不吃音源音量。
-        // 只监听文件这一路，抓取的软件声音不重复监听（否则会和软件本体叠成两遍）。
-        var monitorOn = !string.IsNullOrWhiteSpace(options.MonitorDeviceId);
-        ISampleProvider fileFeed = _fileSwitch;
-        if (monitorOn)
-        {
-            _tee = new TeeSampleProvider(_fileSwitch, TimeSpan.FromMilliseconds(500));
-            fileFeed = _tee;
-        }
-
-        var sourceMix = new SimpleMixer(new ISampleProvider[] { _processSwitch, fileFeed });
+        // 本地试听只取文件这一路：抓取的软件声音本来就能听到，再监听一次会叠成两遍
+        _sourceTee = new TeeSampleProvider(_fileSwitch, TimeSpan.FromMilliseconds(500));
+        var sourceMix = new SimpleMixer(new ISampleProvider[] { _processSwitch, _sourceTee });
 
         SourceEffects = new EffectChain(sourceMix)
         {
@@ -262,31 +272,94 @@ public sealed class AudioEngine : IDisposable
             ReleaseMs = options.DuckReleaseMs,
             DetectorDb = () => _micTap?.PeakDb ?? -96f
         };
-        // 监听从「本地音频」这一路取（效果 / 闪避 / 音源音量之前），所以听起来就是原曲
+        // 监听到「本地音频」这一路取（效果 / 闪避 / 音源音量之前），所以听起来就是原曲
         inputs.Add(_ducker);
 
         // ---- mix + render --------------------------------------------------
         _mixer = new SimpleMixer(inputs);
         _masterTap = new LevelTap(_mixer);
-
-        if (monitorOn)
-        {
-            _monitorDevice = AudioDevices.Open(options.MonitorDeviceId!);
-            _monitorVolume = new VolumeSampleProvider(_tee!.CreateBranch()) { Volume = options.MonitorGain };
-            _monitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
-            _monitorOut.Init(_monitorVolume.ToWaveProvider());
-            _monitorOut.Play();
-        }
+        _mixTee = new TeeSampleProvider(_masterTap, TimeSpan.FromMilliseconds(500));
 
         _output = new WasapiOut(_renderDevice, AudioClientShareMode.Shared, true, 100);
-        _output.Init(_masterTap.ToWaveProvider());
+        _output.Init(_mixTee.ToWaveProvider());
         _output.Play();
+
+        // 监听设备：优先用界面上选的，否则用系统默认输出；随时可以开关，不需要重启引擎
+        var monitorId = options.MonitorDeviceId;
+        if (string.IsNullOrWhiteSpace(monitorId))
+            monitorId = AudioDevices.Render().FirstOrDefault(d => d.IsDefault)?.Id;
+        if (!string.IsNullOrWhiteSpace(monitorId))
+        {
+            _monitorDevice = AudioDevices.Open(monitorId);
+            SetMonitorMix(options.MonitorMixEnabled, options.MonitorMixGain);
+            SetMonitorSource(options.MonitorSourceEnabled, options.MonitorSourceGain);
+        }
 
         _micCapture.StartRecording();
         _running = true;
 
         if (options.ProcessId is not null || !string.IsNullOrWhiteSpace(options.FilePath))
             SetSourceCore(options.ProcessId, options.FilePath);
+    }
+
+    /// <summary>监听最终混音（对方听到的内容）。</summary>
+    public void SetMonitorMix(bool enabled, float gain)
+    {
+        lock (_monitorLock)
+        {
+            if (!enabled)
+            {
+                StopMonitor(ref _mixMonitorOut);
+                return;
+            }
+
+            if (_mixMonitorOut is not null && _mixMonitorVolume is not null)
+            {
+                _mixMonitorVolume.Volume = gain;
+                return;
+            }
+
+            if (_monitorDevice is null || _mixTee is null) return;
+
+            _mixMonitorVolume = new VolumeSampleProvider(_mixTee.CreateBranch()) { Volume = gain };
+            _mixMonitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
+            _mixMonitorOut.Init(_mixMonitorVolume.ToWaveProvider());
+            _mixMonitorOut.Play();
+        }
+    }
+
+    /// <summary>监听本地音源原始信号（不带效果、不被闪避压低），相当于自带一个小播放器。</summary>
+    public void SetMonitorSource(bool enabled, float gain)
+    {
+        lock (_monitorLock)
+        {
+            if (!enabled)
+            {
+                StopMonitor(ref _sourceMonitorOut);
+                return;
+            }
+
+            if (_sourceMonitorOut is not null && _sourceMonitorVolume is not null)
+            {
+                _sourceMonitorVolume.Volume = gain;
+                return;
+            }
+
+            if (_monitorDevice is null || _sourceTee is null) return;
+
+            _sourceMonitorVolume = new VolumeSampleProvider(_sourceTee.CreateBranch()) { Volume = gain };
+            _sourceMonitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
+            _sourceMonitorOut.Init(_sourceMonitorVolume.ToWaveProvider());
+            _sourceMonitorOut.Play();
+        }
+    }
+
+    private static void StopMonitor(ref WasapiOut? output)
+    {
+        if (output is null) return;
+        try { output.Stop(); } catch { /* ignore */ }
+        output.Dispose();
+        output = null;
     }
 
     private void SetSourceCore(int? processId, string? filePath)
@@ -368,11 +441,18 @@ public sealed class AudioEngine : IDisposable
 
         try { _micCapture?.StopRecording(); } catch { /* ignore */ }
         try { _output?.Stop(); } catch { /* ignore */ }
-        try { _monitorOut?.Stop(); } catch { /* ignore */ }
 
-        _monitorOut?.Dispose(); _monitorOut = null;
-        _monitorDevice?.Dispose(); _monitorDevice = null;
-        _monitorVolume = null; _tee = null;
+        lock (_monitorLock)
+        {
+            StopMonitor(ref _mixMonitorOut);
+            StopMonitor(ref _sourceMonitorOut);
+            _mixMonitorVolume = null;
+            _sourceMonitorVolume = null;
+            _mixTee = null;
+            _sourceTee = null;
+            _monitorDevice?.Dispose();
+            _monitorDevice = null;
+        }
 
         _output?.Dispose(); _output = null;
         _micCapture?.Dispose(); _micCapture = null;

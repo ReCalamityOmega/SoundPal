@@ -136,7 +136,10 @@ public partial class MainWindow : Window
         SelectById(CmbOut, s.OutDeviceId);
         SelectById(CmbRec, s.RecDeviceId);
         SelectById(CmbMonitor, s.MonitorDeviceId);
-        ChkMonitor.IsChecked = s.MonitorDeviceId is not null;
+        ChkMonitor.IsChecked = s.MonitorMixEnabled;
+        SldMon.Value = s.MonitorMixGain;
+        ChkSourceMonitor.IsChecked = s.MonitorSourceEnabled;
+        SldSourceMon.Value = s.MonitorSourceGain;
 
         if (CmbMic.SelectedItem is null && CmbMic.Items.Count > 0)
         {
@@ -165,7 +168,7 @@ public partial class MainWindow : Window
         SldA.Value = s.GainA;
         SldB.Value = s.GainB;
         SldDepth.Value = s.DuckDepth;
-        SldMon.Value = s.MonitorGain;
+        SldMon.Value = s.MonitorMixGain;
         ChkDuck.IsChecked = s.DuckEnabled;
 
         ChkAMuffle.IsChecked = s.AMuffle;
@@ -304,6 +307,10 @@ public partial class MainWindow : Window
         s.OutDeviceId = (CmbOut.SelectedItem as AudioDevice)?.Id;
         s.RecDeviceId = (CmbRec.SelectedItem as AudioDevice)?.Id;
         s.MonitorDeviceId = (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id;
+        s.MonitorMixEnabled = ChkMonitor.IsChecked == true;
+        s.MonitorMixGain = SldMon.Value;
+        s.MonitorSourceEnabled = ChkSourceMonitor.IsChecked == true;
+        s.MonitorSourceGain = SldSourceMon.Value;
 
         SaveCurrentCategory();
         s.ProcessName = (CmbProcess.SelectedItem as ProcessItem)?.Name;
@@ -313,7 +320,6 @@ public partial class MainWindow : Window
         s.GainA = SldA.Value;
         s.GainB = SldB.Value;
         s.DuckDepth = SldDepth.Value;
-        s.MonitorGain = SldMon.Value;
         s.DuckEnabled = ChkDuck.IsChecked == true;
 
         s.AMuffle = ChkAMuffle.IsChecked == true;
@@ -703,22 +709,23 @@ public partial class MainWindow : Window
     private void Monitor_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
+        _engine.SetMonitorMix(ChkMonitor.IsChecked == true, (float)SldMon.Value);
+        SaveSoon();
+    }
 
-        if (ChkMonitor.IsChecked == true)
-        {
-            if (CmbMonitor.SelectedIndex <= 0 && CmbMonitor.Items.Count > 1)
-            {
-                CmbMonitor.SelectedIndex = 1; // 选中设备会触发 Device_Changed，由它重启引擎
-                return;
-            }
-        }
-        else if (CmbMonitor.SelectedIndex > 0)
-        {
-            CmbMonitor.SelectedIndex = 0;
-            return;
-        }
+    private void SourceMonitor_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _engine.SetMonitorSource(ChkSourceMonitor.IsChecked == true, (float)SldSourceMon.Value);
+        SaveSoon();
+    }
 
-        if (_engine.IsRunning) RestartEngine();
+    private void SourceMonitorVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TxSourceMon is null) return;
+        TxSourceMon.Text = SldSourceMon.Value.ToString("0.00");
+        _engine.MonitorSourceGain = (float)SldSourceMon.Value;
+        SaveSoon();
     }
 
     private void NextTrack_Click(object sender, RoutedEventArgs e) => MoveSelection(1, wrap: true);
@@ -831,10 +838,11 @@ public partial class MainWindow : Window
             {
                 MicDeviceId = mic.Id,
                 RenderDeviceId = output.Id,
-                MonitorDeviceId = ChkMonitor.IsChecked == true
-                    ? (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id
-                    : null,
-                MonitorGain = (float)SldMon.Value,
+                MonitorDeviceId = (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id,
+                MonitorMixEnabled = ChkMonitor.IsChecked == true,
+                MonitorMixGain = (float)SldMon.Value,
+                MonitorSourceEnabled = ChkSourceMonitor.IsChecked == true,
+                MonitorSourceGain = (float)SldSourceMon.Value,
                 SourceGain = (float)SldA.Value,
                 MicGain = (float)SldB.Value,
                 SourceEffects = BuildEffects(true),
@@ -1206,7 +1214,7 @@ public partial class MainWindow : Window
     {
         if (TxSldMon is null) return;
         TxSldMon.Text = SldMon.Value.ToString("0.00");
-        _engine.MonitorGain = (float)SldMon.Value;
+        _engine.MonitorMixGain = (float)SldMon.Value;
         SaveSoon();
     }
 

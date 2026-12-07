@@ -27,7 +27,10 @@ public sealed class AppSettings
     public double GainA { get; set; } = 0.8;
     public double GainB { get; set; } = 1.0;
     public double DuckDepth { get; set; } = 10;
-    public double MonitorGain { get; set; } = 1.0;
+    public bool MonitorMixEnabled { get; set; }
+    public double MonitorMixGain { get; set; } = 1.0;
+    public bool MonitorSourceEnabled { get; set; }
+    public double MonitorSourceGain { get; set; } = 1.0;
     public bool DuckEnabled { get; set; } = true;
 
     public bool AMuffle { get; set; }

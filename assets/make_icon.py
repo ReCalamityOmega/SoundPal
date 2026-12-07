@@ -1,38 +1,28 @@
 from PIL import Image, ImageDraw
 
-BLUE = (37, 99, 235, 255)      # #2563EB
+S = 1024
+CORAL = (255, 112, 67, 255)
 WHITE = (255, 255, 255, 255)
-SIZE = 1024
 
+img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+d = ImageDraw.Draw(img)
 
-def rounded_bar(draw, cx, cy, w, h, r, fill):
-    draw.rounded_rectangle([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], radius=r, fill=fill)
+# 底板
+d.rounded_rectangle([0, 0, S - 1, S - 1], radius=240, fill=CORAL)
 
+# 气泡主体
+d.rounded_rectangle([220, 250, 804, 660], radius=128, fill=WHITE)
+# 气泡尾巴
+d.polygon([(330, 640), (330, 806), (474, 640)], fill=WHITE)
 
-def make_icon():
-    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
+# 三根声波
+for i, h in enumerate((140, 232, 140)):
+    cx = 384 + i * 128
+    d.rounded_rectangle([cx - 28, 455 - h / 2, cx + 28, 455 + h / 2], radius=28, fill=CORAL)
 
-    # 圆角方块背景
-    d.rounded_rectangle([0, 0, SIZE - 1, SIZE - 1], radius=230, fill=BLUE)
-
-    # 五根波形柱，中间高两侧低
-    heights = [300, 520, 680, 520, 300]
-    w = 96
-    gap = 62
-    total = len(heights) * w + (len(heights) - 1) * gap
-    x = (SIZE - total) / 2 + w / 2
-    for h in heights:
-        rounded_bar(d, x, SIZE / 2, w, h, 48, WHITE)
-        x += w + gap
-
-    return img
-
-
-img = make_icon()
 img.save(r"D:\Projects\SoundPal\assets\icon.png")
-img.resize((256, 256), Image.LANCZOS).save(
+img.save(
     r"D:\Projects\SoundPal\assets\app.ico",
     sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
 )
-print("icon written")
+print("icon v2 written")

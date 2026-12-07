@@ -11,7 +11,7 @@
     <AssemblyName>SoundPal</AssemblyName>
     <RootNamespace>SoundPal.App</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.0.3</Version>
+    <Version>1.0.4</Version>
     <Product>SoundPal</Product>
     <Company>SoundPal</Company>
     <Description>开黑用的音频混合工具：把软件声音和麦克风混成虚拟麦克风</Description>

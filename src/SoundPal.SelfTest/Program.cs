@@ -1,10 +1,10 @@
 using System.Diagnostics;
-using AudioMixer.Core;
+using SoundPal.Core;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace AudioMixer.SelfTest;
+namespace SoundPal.SelfTest;
 
 internal static class Program
 {

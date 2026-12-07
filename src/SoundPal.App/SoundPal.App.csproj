@@ -8,12 +8,12 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>AudioMixer</AssemblyName>
-    <RootNamespace>AudioMixer.App</RootNamespace>
+    <AssemblyName>SoundPal</AssemblyName>
+    <RootNamespace>SoundPal.App</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AudioMixer.Core\AudioMixer.Core.csproj" />
+    <ProjectReference Include="..\SoundPal.Core\SoundPal.Core.csproj" />
   </ItemGroup>
 
 </Project>

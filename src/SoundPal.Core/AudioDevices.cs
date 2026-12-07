@@ -1,6 +1,6 @@
 using NAudio.CoreAudioApi;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>One audio endpoint as seen by the app.</summary>
 public sealed record AudioDevice(string Id, string Name, bool IsDefault, DataFlow Flow)

@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>Second-order biquad (RBJ cookbook), one instance per channel.</summary>
 public sealed class Biquad

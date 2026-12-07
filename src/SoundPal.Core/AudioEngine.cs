@@ -2,7 +2,7 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 public sealed class EngineOptions
 {

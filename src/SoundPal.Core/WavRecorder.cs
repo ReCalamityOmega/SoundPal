@@ -1,7 +1,7 @@
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>Records a capture endpoint to a WAV file (used for loop-back self tests).</summary>
 public sealed class WavRecorder : IDisposable

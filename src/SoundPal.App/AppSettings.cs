@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace AudioMixer.App;
+namespace SoundPal.App;
 
 /// <summary>One named list of tracks plus its playback mode.</summary>
 public sealed class PlaylistCategory
@@ -52,10 +52,26 @@ public sealed class AppSettings
 
     private static string FilePathOnDisk => System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "AudioMixer",
+        "SoundPal",
         "settings.json");
 
     public static bool Exists => File.Exists(FilePathOnDisk);
+
+    /// <summary>Move settings from the old "AudioMixer" folder on first run after the rename.</summary>
+    public static void MigrateLegacy()
+    {
+        try
+        {
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var target = System.IO.Path.Combine(roaming, "SoundPal");
+            var legacy = System.IO.Path.Combine(roaming, "AudioMixer");
+            if (!Directory.Exists(target) && Directory.Exists(legacy)) Directory.Move(legacy, target);
+        }
+        catch
+        {
+            // migration is best effort
+        }
+    }
 
     public static AppSettings Load()
     {

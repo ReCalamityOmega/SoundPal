@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AudioMixer.Core\AudioMixer.Core.csproj" />
+    <ProjectReference Include="..\SoundPal.Core\SoundPal.Core.csproj" />
   </ItemGroup>
 
 </Project>

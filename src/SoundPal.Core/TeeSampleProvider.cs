@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>
 /// Splits one sample stream into two consumers: the primary reader pulls from the

@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>
 /// A stable mixer input whose real source can be replaced at runtime.

@@ -1,7 +1,7 @@
 using System.Threading;
 using System.Windows;
 
-namespace AudioMixer.App;
+namespace SoundPal.App;
 
 public partial class App : Application
 {
@@ -9,13 +9,13 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        _singleInstance = new Mutex(true, "AudioMixer.SingleInstance", out var created);
+        _singleInstance = new Mutex(true, "SoundPal.SingleInstance", out var created);
         if (!created)
         {
             // 开机自启时静默退出，手动重复打开时才提示
             if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase))
             {
-                MessageBox.Show("音频混音台已经在运行了（在托盘里，双击图标可以打开）。",
+                MessageBox.Show("SoundPal已经在运行了（在托盘里，双击图标可以打开）。",
                     "已在运行", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             Shutdown();

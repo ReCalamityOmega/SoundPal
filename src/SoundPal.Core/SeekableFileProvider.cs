@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>
 /// Wraps a file reader and applies seek requests on the audio thread, so the

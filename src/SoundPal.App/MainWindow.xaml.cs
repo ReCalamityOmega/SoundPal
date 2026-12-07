@@ -6,10 +6,10 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using AudioMixer.Core;
+using SoundPal.Core;
 using Microsoft.Win32;
 
-namespace AudioMixer.App;
+namespace SoundPal.App;
 
 public partial class MainWindow : Window
 {
@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppSettings.MigrateLegacy();
         var firstRun = !AppSettings.Exists;
         _settings = AppSettings.Load();
 
@@ -58,6 +59,7 @@ public partial class MainWindow : Window
         _loading = false;
 
         SetupTray();
+        RemoveLegacyAutostart();
         Closing += OnClosing;
 
         var startHidden = Environment.GetCommandLineArgs().Contains("--tray", StringComparer.OrdinalIgnoreCase);
@@ -541,8 +543,8 @@ public partial class MainWindow : Window
         var category = CurrentCategory;
         var track = LstPlaylist.SelectedItem as Track;
         Title = track is null
-            ? $"音频混音台 — {category?.Name}"
-            : $"音频混音台 — {category?.Name} / {track.Name}";
+            ? $"SoundPal — {category?.Name}"
+            : $"SoundPal — {category?.Name} / {track.Name}";
     }
 
     // ------------------------------------------------------------- engine
@@ -958,7 +960,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "AudioMixer");
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "SoundPal");
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, $"rec_{DateTime.Now:MMdd_HHmmss}.wav");
 
@@ -996,7 +998,7 @@ public partial class MainWindow : Window
         _tray = new System.Windows.Forms.NotifyIcon
         {
             Icon = System.Drawing.SystemIcons.Application,
-            Text = "音频混音台",
+            Text = "SoundPal",
             Visible = true
         };
 
@@ -1043,7 +1045,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AudioMixer");
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SoundPal");
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "last-run.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}\n");
         }
@@ -1065,10 +1067,30 @@ public partial class MainWindow : Window
     }
 
     private const string AutostartKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string AutostartName = "AudioMixer";
+    private const string AutostartName = "SoundPal";
 
-    private static bool IsAutostartEnabled()
+    /// <summary>
+    /// Move the autostart entry created by the old "AudioMixer" build over to the new name,
+    /// so升级后开机自启不会丢。
+    /// </summary>
+    private static void RemoveLegacyAutostart()
     {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(AutostartKey, true);
+            if (key is null) return;
+            if (key.GetValue("AudioMixer") is null) return;
+
+            key.DeleteValue("AudioMixer", false);
+            key.SetValue(AutostartName, LaunchCommand());
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private static bool IsAutostartEnabled()    {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(AutostartKey);

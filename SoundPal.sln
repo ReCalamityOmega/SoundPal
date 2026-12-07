@@ -5,11 +5,11 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{9A4FF70F-0373-4002-8197-76235FC4A8A6}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AudioMixer.Core", "src\AudioMixer.Core\AudioMixer.Core.csproj", "{5DDF7722-0183-4DBC-B7B6-A617EE2998F3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SoundPal.Core", "src\SoundPal.Core\SoundPal.Core.csproj", "{5DDF7722-0183-4DBC-B7B6-A617EE2998F3}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AudioMixer.App", "src\AudioMixer.App\AudioMixer.App.csproj", "{CD7E0DEF-AD5C-4D46-B977-D1BD57DE9756}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SoundPal.App", "src\SoundPal.App\SoundPal.App.csproj", "{CD7E0DEF-AD5C-4D46-B977-D1BD57DE9756}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AudioMixer.SelfTest", "src\AudioMixer.SelfTest\AudioMixer.SelfTest.csproj", "{649D605A-F92D-439D-8257-4F7F962D07FC}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SoundPal.SelfTest", "src\SoundPal.SelfTest\SoundPal.SelfTest.csproj", "{649D605A-F92D-439D-8257-4F7F962D07FC}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

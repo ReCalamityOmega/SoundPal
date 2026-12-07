@@ -1,6 +1,6 @@
 using System.Windows;
 
-namespace AudioMixer.App;
+namespace SoundPal.App;
 
 public partial class PromptWindow : Window
 {

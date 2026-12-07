@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using NAudio.Wave;
 
-namespace AudioMixer.Core;
+namespace SoundPal.Core;
 
 /// <summary>
 /// Captures the audio produced by one process (and its children) without touching

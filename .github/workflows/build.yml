@@ -17,23 +17,23 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Restore
-        run: dotnet restore AudioMixer.sln
+        run: dotnet restore SoundPal.sln
 
       - name: Build
-        run: dotnet build AudioMixer.sln -c Release --no-restore
+        run: dotnet build SoundPal.sln -c Release --no-restore
 
       - name: Publish (framework dependent)
-        run: dotnet publish src/AudioMixer.App/AudioMixer.App.csproj -c Release -r win-x64 --self-contained false -o publish/framework-dependent
+        run: dotnet publish src/SoundPal.App/SoundPal.App.csproj -c Release -r win-x64 --self-contained false -o publish/framework-dependent
 
       - name: Publish (self contained)
-        run: dotnet publish src/AudioMixer.App/AudioMixer.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/self-contained
+        run: dotnet publish src/SoundPal.App/SoundPal.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/self-contained
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AudioMixer-framework-dependent
+          name: SoundPal-framework-dependent
           path: publish/framework-dependent
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AudioMixer-self-contained
+          name: SoundPal-self-contained
           path: publish/self-contained

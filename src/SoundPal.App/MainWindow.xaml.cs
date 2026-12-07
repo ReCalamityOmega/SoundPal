@@ -26,7 +26,6 @@ public partial class MainWindow : Window
     private bool _loading = true;
     private bool _refreshingProcesses;
     private bool _switching;
-    private bool _autoAdvancing;
     private bool _userSeeking;
     private Track? _playingTrack;
     private int _deviceTicks;
@@ -468,9 +467,7 @@ public partial class MainWindow : Window
         }
         if (index < 0 || index >= _playlist.Count) return;
 
-        _autoAdvancing = true;
         LstPlaylist.SelectedIndex = index;
-        _autoAdvancing = false;
 
         PlayTrack(_playlist[index]);
     }
@@ -814,9 +811,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _autoAdvancing = true;
         LstPlaylist.SelectedIndex = next;
-        _autoAdvancing = false;
         _playingTrack = _playlist[next];
         ApplySources();
     }
@@ -993,11 +988,30 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------- tray / exit
 
+    private static System.Drawing.Icon LoadAppIcon()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                var icon = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+                if (icon is not null) return icon;
+            }
+        }
+        catch
+        {
+            // fall through to the system icon
+        }
+
+        return System.Drawing.SystemIcons.Application;
+    }
+
     private void SetupTray()
     {
         _tray = new System.Windows.Forms.NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = LoadAppIcon(),
             Text = "SoundPal",
             Visible = true
         };
@@ -1060,7 +1074,7 @@ public partial class MainWindow : Window
         var exe = Environment.ProcessPath ?? string.Empty;
         if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            var dll = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? string.Empty;
+            var dll = Path.Combine(AppContext.BaseDirectory, "SoundPal.dll");
             return $"\"{exe}\" \"{dll}\" --tray";
         }
         return $"\"{exe}\" --tray";

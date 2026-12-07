@@ -10,10 +10,19 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>SoundPal</AssemblyName>
     <RootNamespace>SoundPal.App</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>SoundPal</Product>
+    <Company>SoundPal</Company>
+    <Description>开黑用的音频混合工具：把软件声音和麦克风混成虚拟麦克风</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SoundPal.Core\SoundPal.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" />
   </ItemGroup>
 
 </Project>

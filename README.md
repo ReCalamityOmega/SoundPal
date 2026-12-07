@@ -4,6 +4,8 @@
 
 Windows 11 · .NET 8 · MIT
 
+![界面截图](docs/screenshot.png)
+
 ---
 
 # 0 注意事项
@@ -50,7 +52,7 @@ Windows 11 · .NET 8 · MIT
 
 2.安装 VB-CABLE：右键安装包选择"以管理员身份运行"，点 Install Driver，提示成功后关闭窗口即可，不需要重启
 
-3.解压并运行 SoundPal.exe，首次运行会自动写入开机自启，可以随时在界面里取消
+3.运行下载的安装包即可（另提供免安装的绿色版压缩包，解压后直接运行 SoundPal.exe），首次运行会自动写入开机自启，可以随时在界面里取消
 
 4.在软件里选择设备：麦克风 B 选你的真实麦克风，输出 C 选 CABLE Input (VB-Audio Virtual Cable)，录制设备选 CABLE Output (VB-Audio Virtual Cable)
 
@@ -130,7 +132,13 @@ dotnet run --project src/SoundPal.App
 打包成自包含版本（目标机器不需要装 .NET）：
 
 ```
-dotnet publish src/SoundPal.App/SoundPal.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+dotnet publish src/SoundPal.App/SoundPal.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/SoundPal
+```
+
+生成安装包需要 Inno Setup，脚本在 `installer/SoundPal.iss`，编译前先执行上面的发布命令：
+
+```
+"ISCC.exe" installer/SoundPal.iss
 ```
 
 ---

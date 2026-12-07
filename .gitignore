@@ -16,3 +16,6 @@ test-*.wav
 # OS
 Thumbs.db
 .DS_Store
+
+# release artifacts
+dist/

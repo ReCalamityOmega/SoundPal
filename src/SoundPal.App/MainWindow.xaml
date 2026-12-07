@@ -101,6 +101,7 @@
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0">
                         <Button Content="⏮" Padding="10,3" Margin="0,0,4,0" Click="PrevTrack_Click"/>
                         <Button Content="▶" Padding="10,3" Margin="0,0,4,0" Click="PlayTrack_Click"/>
+                        <Button x:Name="BtnPause" Content="⏸" Padding="10,3" Margin="0,0,4,0" Click="PauseTrack_Click"/>
                         <Button Content="⏹" Padding="10,3" Margin="0,0,4,0" Click="StopTrack_Click"/>
                         <Button Content="⏭" Padding="10,3" Click="NextTrack_Click"/>
                     </StackPanel>
@@ -138,7 +139,8 @@
                         <TextBlock Grid.Row="2" Text="录制设备" VerticalAlignment="Center"/>
                         <ComboBox x:Name="CmbRec" Grid.Row="2" Grid.Column="1" Margin="0,2"/>
 
-                        <TextBlock Grid.Row="3" Text="监听（耳机）" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="ChkMonitor" Content="本地监听" Grid.Row="3" VerticalAlignment="Center"
+                                  Checked="Monitor_Toggled" Unchecked="Monitor_Toggled"/>
                         <ComboBox x:Name="CmbMonitor" Grid.Row="3" Grid.Column="1" Margin="0,2"/>
                     </Grid>
                 </GroupBox>
@@ -247,7 +249,7 @@
                         <Slider x:Name="SldB" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1.5" Value="1" Margin="6,3" ValueChanged="Gain_Changed"/>
                         <TextBlock x:Name="TxSldB" Grid.Row="1" Grid.Column="2" Text="1.00" TextAlignment="Right" VerticalAlignment="Center" Foreground="#666"/>
 
-                        <TextBlock Grid.Row="2" Text="监听音量" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Row="2" Text="本地监听音量" VerticalAlignment="Center"/>
                         <Slider x:Name="SldMon" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1.5" Value="1" Margin="6,3" ValueChanged="Monitor_Changed"/>
                         <TextBlock x:Name="TxSldMon" Grid.Row="2" Grid.Column="2" Text="1.00" TextAlignment="Right" VerticalAlignment="Center" Foreground="#666"/>
 

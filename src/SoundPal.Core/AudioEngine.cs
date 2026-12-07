@@ -66,6 +66,7 @@ public sealed class AudioEngine : IDisposable
 
     private SwitchableSampleProvider? _processSwitch;
     private SwitchableSampleProvider? _fileSwitch;
+    private PausableSampleProvider? _filePause;
     private VolumeSampleProvider? _micVolume;
     private VolumeSampleProvider? _sourceVolume;
 
@@ -87,6 +88,14 @@ public sealed class AudioEngine : IDisposable
 
     public bool IsRunning => _running;
     public bool HasSource => (_processSwitch?.HasSource ?? false) || (_fileSwitch?.HasSource ?? false);
+
+    /// <summary>本地音频是否处于暂停状态（进程采集和麦克风不受影响）。</summary>
+    public bool IsFilePaused => _filePause?.IsPaused ?? false;
+
+    public void SetFilePaused(bool paused)
+    {
+        if (_filePause is not null) _filePause.IsPaused = paused;
+    }
 
     /// <summary>True once a file source reached its end (poll it from the UI, then call ClearFileEnded).</summary>
     public bool FileEnded => _fileEnded;
@@ -242,24 +251,33 @@ public sealed class AudioEngine : IDisposable
             ReleaseMs = options.DuckReleaseMs,
             DetectorDb = () => _micTap?.PeakDb ?? -96f
         };
-        inputs.Add(_ducker);
+        // 监听从「音源」这一路取（效果 + 音量 + 闪避之后），不含麦克风，避免自己听到自己
+        var monitorOn = !string.IsNullOrWhiteSpace(options.MonitorDeviceId);
+        if (monitorOn)
+        {
+            _tee = new TeeSampleProvider(_ducker, TimeSpan.FromMilliseconds(500));
+            inputs.Add(_tee);
+        }
+        else
+        {
+            inputs.Add(_ducker);
+        }
 
         // ---- mix + render --------------------------------------------------
         _mixer = new SimpleMixer(inputs);
         _masterTap = new LevelTap(_mixer);
 
-        if (!string.IsNullOrWhiteSpace(options.MonitorDeviceId))
+        if (monitorOn)
         {
-            _monitorDevice = AudioDevices.Open(options.MonitorDeviceId);
-            _tee = new TeeSampleProvider(_masterTap, TimeSpan.FromMilliseconds(500));
-            _monitorVolume = new VolumeSampleProvider(_tee.CreateBranch()) { Volume = options.MonitorGain };
+            _monitorDevice = AudioDevices.Open(options.MonitorDeviceId!);
+            _monitorVolume = new VolumeSampleProvider(_tee!.CreateBranch()) { Volume = options.MonitorGain };
             _monitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
             _monitorOut.Init(_monitorVolume.ToWaveProvider());
             _monitorOut.Play();
         }
 
         _output = new WasapiOut(_renderDevice, AudioClientShareMode.Shared, true, 100);
-        _output.Init(_tee is not null ? _tee.ToWaveProvider() : _masterTap.ToWaveProvider());
+        _output.Init(_masterTap.ToWaveProvider());
         _output.Play();
 
         _micCapture.StartRecording();
@@ -311,7 +329,9 @@ public sealed class AudioEngine : IDisposable
                     _fileReader = reader;
                     _fileSeek = new SeekableFileProvider(reader);
                     _fileEnded = false;
-                    fileProvider = new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true);
+                    _filePause = new PausableSampleProvider(
+                        new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true));
+                    fileProvider = _filePause;
                 }
             }
             finally
@@ -359,7 +379,7 @@ public sealed class AudioEngine : IDisposable
         _micTap = null; _sourceTap = null; _masterTap = null;
         _micVolume = null; _sourceVolume = null;
         _ducker = null; _mixer = null;
-        _processSwitch = null; _fileSwitch = null;
+        _processSwitch = null; _fileSwitch = null; _filePause = null;
         SourceEffects = null; MicEffects = null;
 
         _renderDevice?.Dispose(); _renderDevice = null;

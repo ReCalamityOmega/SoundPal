@@ -127,6 +127,7 @@ public partial class MainWindow : Window
         SelectById(CmbOut, s.OutDeviceId);
         SelectById(CmbRec, s.RecDeviceId);
         SelectById(CmbMonitor, s.MonitorDeviceId);
+        ChkMonitor.IsChecked = s.MonitorDeviceId is not null;
 
         if (CmbMic.SelectedItem is null && CmbMic.Items.Count > 0)
         {
@@ -636,6 +637,7 @@ public partial class MainWindow : Window
     private void PlayTrack(Track track)
     {
         _playingTrack = track;
+        SetPauseUi(false);
         if (!_engine.IsRunning && !TryStartEngine()) return;
         ApplySources();
     }
@@ -643,7 +645,44 @@ public partial class MainWindow : Window
     private void StopTrack_Click(object sender, RoutedEventArgs e)
     {
         _playingTrack = null;
+        SetPauseUi(false);
         ApplySources();
+    }
+
+    private void PauseTrack_Click(object sender, RoutedEventArgs e)
+    {
+        if (_playingTrack is null) return;
+
+        var paused = !_engine.IsFilePaused;
+        _engine.SetFilePaused(paused);
+        SetPauseUi(paused);
+
+        TxStatus.Text = paused
+            ? $"已暂停：{_playingTrack.Name}（麦克风照常直通）"
+            : $"播放中：{_playingTrack.Name} + 麦克风 → C";
+    }
+
+    private void SetPauseUi(bool paused) => BtnPause.Content = paused ? "▶" : "⏸";
+
+    private void Monitor_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+
+        if (ChkMonitor.IsChecked == true)
+        {
+            if (CmbMonitor.SelectedIndex <= 0 && CmbMonitor.Items.Count > 1)
+            {
+                CmbMonitor.SelectedIndex = 1; // 选中设备会触发 Device_Changed，由它重启引擎
+                return;
+            }
+        }
+        else if (CmbMonitor.SelectedIndex > 0)
+        {
+            CmbMonitor.SelectedIndex = 0;
+            return;
+        }
+
+        if (_engine.IsRunning) RestartEngine();
     }
 
     private void NextTrack_Click(object sender, RoutedEventArgs e) => MoveSelection(1, wrap: true);
@@ -755,7 +794,9 @@ public partial class MainWindow : Window
             {
                 MicDeviceId = mic.Id,
                 RenderDeviceId = output.Id,
-                MonitorDeviceId = (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id,
+                MonitorDeviceId = ChkMonitor.IsChecked == true
+                    ? (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id
+                    : null,
                 MonitorGain = (float)SldMon.Value,
                 SourceGain = (float)SldA.Value,
                 MicGain = (float)SldB.Value,
@@ -799,6 +840,7 @@ public partial class MainWindow : Window
             else
             {
                 await Task.Run(() => _engine.SetSource(pid, file));
+                SetPauseUi(false);
             }
 
             UpdateStatus(pid, file);

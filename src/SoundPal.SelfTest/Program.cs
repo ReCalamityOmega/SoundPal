@@ -35,6 +35,7 @@ internal static class Program
                 "duck" => DuckTest(),
                 "hotswap" => HotSwapTest(),
                 "seek" => SeekTest(),
+                "pause" => PauseTest(),
                 _ => Unknown(command)
             };
         }
@@ -255,6 +256,45 @@ internal static class Program
 
         var ok = after.TotalSeconds > 5.5 && after.TotalSeconds < 8;
         Console.WriteLine($"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"seek\",\"duration\":{duration.TotalSeconds:0.0},\"before\":{before.TotalSeconds:0.0},\"after\":{after.TotalSeconds:0.0}}}");
+        engine.Stop();
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ pause
+
+    private static int PauseTest()
+    {
+        var render = AudioDevices.Find(AudioDevices.Render(), "CABLE")
+                     ?? throw new InvalidOperationException("CABLE Input not found");
+        var mic = AudioDevices.Find(AudioDevices.Capture(), "Pico Streaming Virtual Audio")
+                  ?? throw new InvalidOperationException("silent mic not found");
+        var tone = Path.Combine(Path.GetTempPath(), "am_tone.wav");
+        if (!File.Exists(tone)) WriteToneWav(tone, 440, 10);
+
+        using var engine = new AudioEngine();
+        engine.Start(new EngineOptions { MicDeviceId = mic.Id, RenderDeviceId = render.Id });
+        engine.SetSource(null, tone);
+        Thread.Sleep(1200);
+
+        var before = engine.FilePosition;
+        engine.SetFilePaused(true);
+        var pausedFlag = engine.IsFilePaused;
+        Thread.Sleep(1200);
+        var during = engine.FilePosition;
+
+        engine.SetFilePaused(false);
+        Thread.Sleep(900);
+        var after = engine.FilePosition;
+
+        var frozen = Math.Abs((during - before).TotalMilliseconds) < 250;
+        var resumed = (after - during).TotalMilliseconds > 400;
+        var ok = pausedFlag && frozen && resumed;
+
+        Console.WriteLine(
+            $"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"pause\",\"paused\":{(pausedFlag ? "true" : "false")}," +
+            $"\"before\":{before.TotalSeconds:0.00},\"during\":{during.TotalSeconds:0.00},\"after\":{after.TotalSeconds:0.00}," +
+            $"\"frozen\":{(frozen ? "true" : "false")},\"resumed\":{(resumed ? "true" : "false")}}}");
+
         engine.Stop();
         return 0;
     }

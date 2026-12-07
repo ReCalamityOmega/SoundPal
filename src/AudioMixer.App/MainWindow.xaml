@@ -273,7 +273,7 @@
             </StackPanel>
 
             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
-                <CheckBox x:Name="ChkPassthrough" Content="保持麦克风直通（不开混音时对方也能听到你）" VerticalAlignment="Center"
+                <CheckBox x:Name="ChkPassthrough" Content="保持麦克风直通" VerticalAlignment="Center"
                           Checked="Passthrough_Changed" Unchecked="Passthrough_Changed"/>
                 <CheckBox x:Name="ChkAutostart" Content="开机自启" Margin="20,0,0,0" VerticalAlignment="Center"
                           Checked="Autostart_Changed" Unchecked="Autostart_Changed"/>

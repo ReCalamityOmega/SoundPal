@@ -64,7 +64,8 @@ public sealed class AudioEngine : IDisposable
     private AudioFileReader? _fileReader;
     private SeekableFileProvider? _fileSeek;
 
-    private SwitchableSampleProvider? _sourceSwitch;
+    private SwitchableSampleProvider? _processSwitch;
+    private SwitchableSampleProvider? _fileSwitch;
     private VolumeSampleProvider? _micVolume;
     private VolumeSampleProvider? _sourceVolume;
 
@@ -85,7 +86,7 @@ public sealed class AudioEngine : IDisposable
     private volatile bool _fileEnded;
 
     public bool IsRunning => _running;
-    public bool HasSource => _sourceSwitch?.HasSource ?? false;
+    public bool HasSource => (_processSwitch?.HasSource ?? false) || (_fileSwitch?.HasSource ?? false);
 
     /// <summary>True once a file source reached its end (poll it from the UI, then call ClearFileEnded).</summary>
     public bool FileEnded => _fileEnded;
@@ -214,9 +215,12 @@ public sealed class AudioEngine : IDisposable
         _micVolume = new VolumeSampleProvider(_micTap) { Volume = options.MicGain };
         inputs.Add(_micVolume);
 
-        // ---- source A slot (can be swapped at runtime) ---------------------
-        _sourceSwitch = new SwitchableSampleProvider();
-        SourceEffects = new EffectChain(_sourceSwitch)
+        // ---- source A slot: process capture + local file can run together ----
+        _processSwitch = new SwitchableSampleProvider();
+        _fileSwitch = new SwitchableSampleProvider();
+        var sourceMix = new SimpleMixer(new ISampleProvider[] { _processSwitch, _fileSwitch });
+
+        SourceEffects = new EffectChain(sourceMix)
         {
             MuffleEnabled = options.SourceEffects.Muffle,
             MuffleCutoff = options.SourceEffects.MuffleCutoff,
@@ -267,8 +271,9 @@ public sealed class AudioEngine : IDisposable
 
     private void SetSourceCore(int? processId, string? filePath)
     {
-        var switchable = _sourceSwitch;
-        if (switchable is null) return;
+        var processSwitch = _processSwitch;
+        var fileSwitch = _fileSwitch;
+        if (processSwitch is null || fileSwitch is null) return;
 
         lock (_sourceLock)
         {
@@ -281,7 +286,8 @@ public sealed class AudioEngine : IDisposable
             _fileReader = null;
             _fileSeek = null;
 
-            ISampleProvider? provider = null;
+            ISampleProvider? processProvider = null;
+            ISampleProvider? fileProvider = null;
             try
             {
                 if (processId is int pid)
@@ -296,28 +302,26 @@ public sealed class AudioEngine : IDisposable
                     capture.DataAvailable += (_, e) => buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
                     _processCapture = capture;
                     _processBuffer = buffer;
-                    provider = ToEngineFormat(buffer.ToSampleProvider());
+                    processProvider = ToEngineFormat(buffer.ToSampleProvider());
                 }
-                else if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+
+                if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
                 {
                     var reader = new AudioFileReader(filePath);
                     _fileReader = reader;
                     _fileSeek = new SeekableFileProvider(reader);
                     _fileEnded = false;
-                    provider = new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true);
+                    fileProvider = new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true);
                 }
-            }
-            catch
-            {
-                provider = null;
-                throw;
             }
             finally
             {
-                switchable.SwitchTo(provider);
+                // switch both slots at once; missing ones become silence
+                processSwitch.SwitchTo(processProvider);
+                fileSwitch.SwitchTo(fileProvider);
             }
 
-            // dispose the previous source only after it is detached
+            // dispose the previous sources only after they are detached
             try { oldCapture?.Stop(); } catch { /* ignore */ }
             oldCapture?.Dispose();
             oldFile?.Dispose();
@@ -336,7 +340,8 @@ public sealed class AudioEngine : IDisposable
             _processBuffer = null;
             _fileReader?.Dispose(); _fileReader = null;
             _fileSeek = null;
-            _sourceSwitch?.SwitchTo(null);
+            _processSwitch?.SwitchTo(null);
+            _fileSwitch?.SwitchTo(null);
         }
 
         try { _micCapture?.StopRecording(); } catch { /* ignore */ }
@@ -354,7 +359,7 @@ public sealed class AudioEngine : IDisposable
         _micTap = null; _sourceTap = null; _masterTap = null;
         _micVolume = null; _sourceVolume = null;
         _ducker = null; _mixer = null;
-        _sourceSwitch = null;
+        _processSwitch = null; _fileSwitch = null;
         SourceEffects = null; MicEffects = null;
 
         _renderDevice?.Dispose(); _renderDevice = null;

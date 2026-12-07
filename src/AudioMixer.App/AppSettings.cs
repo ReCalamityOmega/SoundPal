@@ -20,7 +20,8 @@ public sealed class AppSettings
     public string? RecDeviceId { get; set; }
     public string? MonitorDeviceId { get; set; }
 
-    public bool SourceIsProcess { get; set; } = true;
+    public bool SourceProcess { get; set; } = true;
+    public bool SourceFile { get; set; }
     public string? ProcessName { get; set; }
 
     public double GainA { get; set; } = 0.8;

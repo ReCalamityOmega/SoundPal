@@ -161,7 +161,7 @@ internal static class Program
             {
                 RenderDeviceId = render.Id,
                 MicDeviceId = mic.Id,
-                FilePath = child is null && File.Exists(file) ? file : null,
+                FilePath = (child is null || options.ContainsKey("both")) && File.Exists(file) ? file : null,
                 ProcessId = child?.Id,
                 SourceGain = gain,
                 MicGain = 0.2f,

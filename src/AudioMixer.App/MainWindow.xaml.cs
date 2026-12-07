@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private bool _switching;
     private bool _autoAdvancing;
     private bool _userSeeking;
+    private bool _settingSourceUi;
     private int _deviceTicks;
     private string _deviceSignature = string.Empty;
     private string _lastEngineError = string.Empty;
@@ -168,8 +169,8 @@ public partial class MainWindow : Window
         ChkMinimize.IsChecked = s.MinimizeToTray;
         ChkAutostart.IsChecked = IsAutostartEnabled();
 
-        RbProcess.IsChecked = s.SourceIsProcess;
-        RbFile.IsChecked = !s.SourceIsProcess;
+        ChkProcess.IsChecked = s.SourceProcess;
+        ChkFile.IsChecked = s.SourceFile;
 
         _categories.Clear();
         _categories.AddRange(s.Categories.Count > 0 ? s.Categories : new List<PlaylistCategory> { new() });
@@ -271,7 +272,8 @@ public partial class MainWindow : Window
         s.MonitorDeviceId = (CmbMonitor.SelectedItem as MonitorChoice)?.Device?.Id;
 
         SaveCurrentCategory();
-        s.SourceIsProcess = RbProcess.IsChecked == true;
+        s.SourceProcess = ChkProcess.IsChecked == true;
+        s.SourceFile = ChkFile.IsChecked == true;
         s.ProcessName = (CmbProcess.SelectedItem as ProcessItem)?.Name;
         s.Categories = _categories;
         s.ActiveCategory = _activeCategory;
@@ -363,19 +365,20 @@ public partial class MainWindow : Window
     {
         if (_loading || _refreshingProcesses) return;
         if (!_engine.IsRunning || !_engine.HasSource) return;
-        if (RbProcess.IsChecked == true) ApplySourceToEngine();
+        if (ChkProcess.IsChecked == true) ApplySourceToEngine();
     }
 
     private void UpdateSourceMode()
     {
-        if (CmbProcess is not null) CmbProcess.IsEnabled = RbProcess.IsChecked == true;
+        if (CmbProcess is not null) CmbProcess.IsEnabled = ChkProcess.IsChecked == true;
     }
 
-    private void SourceMode_Changed(object sender, RoutedEventArgs e)
+    private void Source_Changed(object sender, RoutedEventArgs e)
     {
         UpdateSourceMode();
-        if (_loading) return;
-        if (_engine.IsRunning && _engine.HasSource) ApplySourceToEngine();
+        if (_loading || _settingSourceUi) return;
+        if (!_engine.IsRunning) return;
+        ApplySourceToEngine();
     }
 
     // ------------------------------------------------------------- playlist
@@ -393,7 +396,9 @@ public partial class MainWindow : Window
         foreach (var file in dialog.FileNames) _playlist.Add(new Track(file));
         Renumber();
         if (LstPlaylist.SelectedIndex < 0) LstPlaylist.SelectedIndex = 0;
-        RbFile.IsChecked = true;
+        _settingSourceUi = true;
+        ChkFile.IsChecked = true;
+        _settingSourceUi = false;
         RefreshCategoryList();
         LoadDurations();
         UpdateTitle();
@@ -435,13 +440,15 @@ public partial class MainWindow : Window
         if (_switching) return;
         UpdateTitle();
         if (_loading || _autoAdvancing) return;
-        if (_engine.IsRunning && _engine.HasSource && RbFile.IsChecked == true) ApplySourceToEngine();
+        if (_engine.IsRunning && _engine.HasSource && ChkFile.IsChecked == true) ApplySourceToEngine();
     }
 
     private void LstPlaylist_DoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (LstPlaylist.SelectedItem is null) return;
-        RbFile.IsChecked = true;
+        _settingSourceUi = true;
+        ChkFile.IsChecked = true;
+        _settingSourceUi = false;
         if (!_engine.IsRunning && !TryStartEngine()) return;
         ApplySourceToEngine();
     }
@@ -476,7 +483,9 @@ public partial class MainWindow : Window
         _autoAdvancing = true;
         LstPlaylist.SelectedIndex = index;
         _autoAdvancing = false;
-        RbFile.IsChecked = true;
+        _settingSourceUi = true;
+        ChkFile.IsChecked = true;
+        _settingSourceUi = false;
         if (!_engine.IsRunning && !TryStartEngine()) return;
         ApplySourceToEngine();
     }
@@ -490,7 +499,7 @@ public partial class MainWindow : Window
         if (index < 0 || index == _activeCategory) return;
 
         SaveCurrentCategory();
-        if (_engine.HasSource && RbFile.IsChecked == true)
+        if (_engine.HasSource && ChkFile.IsChecked == true)
         {
             _engine.ClearSource();
             BtnStart.Content = "开始混音";
@@ -606,22 +615,33 @@ public partial class MainWindow : Window
             int? pid = null;
             string? file = null;
 
-            if (RbProcess.IsChecked == true)
+            if (ChkProcess.IsChecked == true)
             {
                 if (CmbProcess.SelectedItem is not ProcessItem process)
                     throw new InvalidOperationException("请选择一个正在运行的软件。");
                 pid = process.Id;
             }
-            else
+
+            if (ChkFile.IsChecked == true)
             {
                 if (LstPlaylist.SelectedItem is not Track track || !File.Exists(track.Path))
                     throw new InvalidOperationException("请先在列表里选择一个音频文件。");
                 file = track.Path;
             }
 
+            if (pid is null && file is null)
+            {
+                _engine.ClearSource();
+                BtnStart.Content = "开始混音";
+                TxStatus.Text = ChkPassthrough.IsChecked == true ? "待机直通中（只有麦克风）" : "已停止";
+                return;
+            }
+
             _engine.SetSource(pid, file);
             BtnStart.Content = "停止混音";
-            TxStatus.Text = pid is not null ? "混音中：抓取软件 + 麦克风 → C" : "混音中：播放音频 + 麦克风 → C";
+            TxStatus.Text = pid is not null && file is not null
+                ? "混音中：软件 + 本地音频 + 麦克风 → C"
+                : pid is not null ? "混音中：抓取软件 + 麦克风 → C" : "混音中：播放音频 + 麦克风 → C";
         }
         catch (Exception ex)
         {
@@ -676,7 +696,7 @@ public partial class MainWindow : Window
 
     private void SldProgress_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (!_engine.HasSource || RbFile.IsChecked != true) return;
+        if (!_engine.HasSource || ChkFile.IsChecked != true) return;
         _userSeeking = true;
         SeekToPointer(e);
     }
@@ -780,7 +800,7 @@ public partial class MainWindow : Window
     {
         if (SldProgress is null) return;
         if (_userSeeking) return;
-        if (!_engine.HasSource || RbFile.IsChecked != true)
+        if (!_engine.HasSource || ChkFile.IsChecked != true)
         {
             SldProgress.Value = 0;
             TxTime.Text = "00:00 / 00:00";
@@ -800,7 +820,7 @@ public partial class MainWindow : Window
     private void AdvancePlaylistIfNeeded()
     {
         if (!_engine.IsRunning || !_engine.FileEnded) return;
-        if (RbFile.IsChecked != true || _playlist.Count == 0) return;
+        if (ChkFile.IsChecked != true || _playlist.Count == 0) return;
 
         _engine.ClearFileEnded();
         var mode = CurrentCategory?.Mode ?? "sequential";

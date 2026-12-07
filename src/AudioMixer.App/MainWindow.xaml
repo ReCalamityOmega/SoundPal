@@ -273,9 +273,7 @@
             </StackPanel>
 
             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
-                <CheckBox x:Name="ChkPassthrough" Content="保持麦克风直通" VerticalAlignment="Center"
-                          Checked="Passthrough_Changed" Unchecked="Passthrough_Changed"/>
-                <CheckBox x:Name="ChkAutostart" Content="开机自启" Margin="20,0,0,0" VerticalAlignment="Center"
+                <CheckBox x:Name="ChkAutostart" Content="开机自启" VerticalAlignment="Center"
                           Checked="Autostart_Changed" Unchecked="Autostart_Changed"/>
                 <CheckBox x:Name="ChkMinimize" Content="关闭窗口时最小化到托盘" Margin="20,0,0,0" VerticalAlignment="Center"
                           Checked="Minimize_Changed" Unchecked="Minimize_Changed"/>

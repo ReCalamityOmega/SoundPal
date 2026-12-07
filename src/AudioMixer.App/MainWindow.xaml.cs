@@ -72,14 +72,14 @@ public partial class MainWindow : Window
             if (startHidden) Hide();
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!_settings.Passthrough || _engine.IsRunning) return;
+                if (_engine.IsRunning) return;
                 if (!TryStartEngine(interactive: false))
                 {
                     TxStatus.Text = "待机直通未启动：" + _lastEngineError;
                     return;
                 }
                 ApplySources();
-            }), DispatcherPriority.Background);
+            }), DispatcherPriority.ApplicationIdle);
         };
 
         if (firstRun) ChkAutostart.IsChecked = true;
@@ -170,7 +170,6 @@ public partial class MainWindow : Window
         SldBDrive.Value = s.BRadioDrive;
         SldBWind.Value = s.BWindAmount;
 
-        ChkPassthrough.IsChecked = s.Passthrough;
         ChkMinimize.IsChecked = s.MinimizeToTray;
         ChkAutostart.IsChecked = IsAutostartEnabled();
 
@@ -298,7 +297,6 @@ public partial class MainWindow : Window
         s.BRadioDrive = SldBDrive.Value;
         s.BWindAmount = SldBWind.Value;
 
-        s.Passthrough = ChkPassthrough.IsChecked == true;
         s.MinimizeToTray = ChkMinimize.IsChecked == true;
         s.StartWithWindows = ChkAutostart.IsChecked == true;
         return s;
@@ -575,7 +573,7 @@ public partial class MainWindow : Window
             });
 
             TxStatus.Text = "待机直通中（只有麦克风）";
-            Log($"engine started: mic={mic.Name} out={output.Name} passthrough={ChkPassthrough.IsChecked}");
+            Log($"engine started: mic={mic.Name} out={output.Name}");
             return true;
         }
         catch (Exception ex)
@@ -589,7 +587,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplySources()
+    private async void ApplySources()
     {
         if (_loading) return;
 
@@ -603,12 +601,13 @@ public partial class MainWindow : Window
 
             if (pid is null && file is null)
             {
-                if (_engine.HasSource) _engine.ClearSource();
-                UpdateStatus(pid, file);
-                return;
+                if (_engine.HasSource) await Task.Run(() => _engine.ClearSource());
+            }
+            else
+            {
+                await Task.Run(() => _engine.SetSource(pid, file));
             }
 
-            _engine.SetSource(pid, file);
             UpdateStatus(pid, file);
         }
         catch (Exception ex)
@@ -624,7 +623,7 @@ public partial class MainWindow : Window
 
         TxStatus.Text = (capturing, playing) switch
         {
-            (null, null) => ChkPassthrough.IsChecked == true ? "待机直通中（只有麦克风）" : "已停止",
+            (null, null) => "待机直通中（只有麦克风）",
             (not null, null) => $"抓取中：{capturing} + 麦克风 → C",
             (null, not null) => $"播放中：{playing} + 麦克风 → C",
             _ => $"混音中：{capturing} + {playing} + 麦克风 → C"
@@ -637,23 +636,11 @@ public partial class MainWindow : Window
         SelectNoProcess();
         if (_engine.HasSource) _engine.ClearSource();
         UpdateStatus(null, null);
-        if (ChkPassthrough.IsChecked != true) _engine.Stop();
     }
 
     private void SelectNoProcess()
     {
         if (CmbProcess.Items.Count > 0) CmbProcess.SelectedIndex = 0;
-    }
-
-    private void Passthrough_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading) return;
-        if (ChkPassthrough.IsChecked == true && !_engine.IsRunning) TryStartEngine();
-        if (ChkPassthrough.IsChecked == false && _engine.IsRunning && !_engine.HasSource)
-        {
-            _engine.Stop();
-            TxStatus.Text = "已停止（待机直通关）";
-        }
     }
 
     // ------------------------------------------------------------- tick

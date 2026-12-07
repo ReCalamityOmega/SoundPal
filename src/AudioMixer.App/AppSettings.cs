@@ -47,7 +47,6 @@ public sealed class AppSettings
     public List<PlaylistCategory> Categories { get; set; } = new();
     public int ActiveCategory { get; set; }
 
-    public bool Passthrough { get; set; } = true;
     public bool StartWithWindows { get; set; }
     public bool MinimizeToTray { get; set; } = true;
 

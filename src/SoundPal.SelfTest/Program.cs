@@ -31,6 +31,7 @@ internal static class Program
                 "spikes" => Spikes(options),
                 "e2e" => E2E(options),
                 "fft" => Fft(options),
+                "nspec" => NoiseProfile(options),
                 "chainout" => ChainOut(options),
                 "duck" => DuckTest(),
                 "hotswap" => HotSwapTest(),
@@ -526,6 +527,87 @@ internal static class Program
             result.Add(rms <= 1e-9 ? -96 : 20 * Math.Log10(rms));
         }
         return result;
+    }
+
+
+    // ------------------------------------------------------------------ nspec
+
+    /// <summary>分析文件前 N 秒的频段能量和逐秒响度，用来看"参考音频的底噪长什么样"。</summary>
+    private static int NoiseProfile(Dictionary<string, string> options)
+    {
+        var path = Get(options, "file", "");
+        var seconds = GetInt(options, "seconds", 10);
+        using var reader = new AudioFileReader(path);
+        var rate = reader.WaveFormat.SampleRate;
+        var channels = reader.WaveFormat.Channels;
+
+        var total = rate * seconds;
+        var mono = new float[total];
+        var buffer = new float[rate * channels];
+        var frames = 0;
+        while (frames < total)
+        {
+            var read = reader.Read(buffer, 0, Math.Min(buffer.Length, (total - frames) * channels));
+            if (read <= 0) break;
+            for (var i = 0; i < read / channels; i++) mono[frames + i] = buffer[i * channels];
+            frames += read / channels;
+        }
+
+        // 逐秒 RMS
+        var perSecond = new List<string>();
+        for (var sec = 0; sec < seconds; sec++)
+        {
+            var start = sec * rate;
+            if (start >= frames) break;
+            double sum = 0;
+            var n = Math.Min(rate, frames - start);
+            for (var i = 0; i < n; i++) sum += mono[start + i] * (double)mono[start + i];
+            var rms = Math.Sqrt(sum / Math.Max(1, n));
+            perSecond.Add($"{20 * Math.Log10(Math.Max(rms, 1e-9)):0.0}");
+        }
+
+        // 频段能量（取全段平均功率谱）
+        var bands = new (string Name, double Lo, double Hi)[]
+        {
+            ("<200", 20, 200), ("200-500", 200, 500), ("500-1k", 500, 1000),
+            ("1k-2k", 1000, 2000), ("2k-4k", 2000, 4000), ("4k-8k", 4000, 8000), ("8k+", 8000, 20000)
+        };
+
+        const int size = 16384;
+        var log2 = (int)Math.Log(size, 2);
+        var energy = new double[bands.Length];
+        var windows = 0;
+        for (var pos = 0; pos + size <= frames; pos += size)
+        {
+            var complex = new NAudio.Dsp.Complex[size];
+            for (var i = 0; i < size; i++)
+            {
+                var w = 0.5 * (1 - Math.Cos(2 * Math.PI * i / (size - 1)));
+                complex[i].X = (float)(mono[pos + i] * w);
+                complex[i].Y = 0;
+            }
+
+            NAudio.Dsp.FastFourierTransform.FFT(true, log2, complex);
+            for (var bin = 1; bin < size / 2; bin++)
+            {
+                var hz = bin * rate / (double)size;
+                var power = complex[bin].X * complex[bin].X + complex[bin].Y * complex[bin].Y;
+                for (var b = 0; b < bands.Length; b++)
+                    if (hz >= bands[b].Lo && hz < bands[b].Hi) energy[b] += power;
+            }
+
+            windows++;
+        }
+
+        var parts = new List<string>();
+        for (var b = 0; b < bands.Length; b++)
+            parts.Add($"{Json(bands[b].Name)}:{20 * Math.Log10(Math.Sqrt(energy[b] / Math.Max(1, windows)) + 1e-9):0.0}");
+
+        Console.WriteLine(
+            $"{{\"ok\":true,\"mode\":\"nspec\",\"seconds\":{seconds}," +
+            $"\"perSecondDb\":[{string.Join(",", perSecond)}]," +
+            $"\"bands\":{{{string.Join(",", parts)}}}}}");
+        return 0;
     }
 
     // ------------------------------------------------------------------ chainout

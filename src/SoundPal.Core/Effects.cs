@@ -111,14 +111,16 @@ public sealed class RadioEffect : EffectBase
     private readonly Biquad _high = new();
     private readonly Biquad _low = new();
     private readonly Biquad _low2 = new();
+    private readonly Biquad _low3 = new();
     private readonly Biquad _noiseFilter = new();
     private readonly Random _random = new(4242);
     private float _severity = 0.6f;
     private float _hiss;
+    private float _envelope;
 
     public RadioEffect(ISampleProvider source) : base(source) { }
 
-    /// <summary>0 = 近处轻染色，1 = 远处、窄带、噪声更大。</summary>
+    /// <summary>0 = 近处、干净的电台，1 = 远处、窄带、动静更平的电台。</summary>
     public float Severity
     {
         get => _severity;
@@ -131,18 +133,24 @@ public sealed class RadioEffect : EffectBase
         var rate = WaveFormat.SampleRate;
         var d = _severity;
 
-        // 对讲机的通信频带：切掉低频和高频，只留 300~3000Hz 那一段
-        var lowCut = 300f + 100f * d;      // 300 Hz -> 400 Hz
-        var highCut = 3100f - 800f * d;    // 3100 Hz -> 2300 Hz
+        // 通信频带：掐掉低频，两级低通做成陡峭的高频滚降
+        var lowCut = 400f + 120f * d;      // 400 Hz -> 520 Hz
+        var highCut = 3000f - 500f * d;    // 3000 Hz -> 2500 Hz
         _high.HighPass(rate, lowCut, 0.72f);
         _low.LowPass(rate, highCut, 0.72f);
-        _low2.LowPass(rate, highCut, 0.72f);   // 两级级联，做成 24dB/oct，才像对讲机
-        _noiseFilter.LowPass(rate, 2600f, 0.7f);
+        _low2.LowPass(rate, highCut, 0.72f);
+        _low3.LowPass(rate, highCut, 0.72f);   // 三级滚降，频带外基本听不到
+        _noiseFilter.LowPass(rate, 2400f, 0.7f);
 
-        // 温和的软饱和（模拟 AGC 和扬声器削波），不是位深压缩
-        var drive = 1.4f + 2.4f * d;
+        // AGC/限幅：对讲机最像的地方——说话和喊叫出来一样响
+        var attack = 1f - (float)Math.Exp(-1.0 / (rate * 0.004));
+        var release = 1f - (float)Math.Exp(-1.0 / (rate * 0.120));
+        var targetLevel = 0.30f - 0.08f * d;
+        var maxGain = 5f + 4f * d;
+
+        var drive = 1.6f + 1.8f * d;
         var norm = 1f / (float)Math.Tanh(drive);
-        var hiss = 0.004f + 0.012f * d;
+        var hissLevel = 0.006f + 0.016f * d;
 
         for (var i = 0; i < count; i += channels)
         {
@@ -153,13 +161,27 @@ public sealed class RadioEffect : EffectBase
             x = _high.Process(x);
             x = _low.Process(x);
             x = _low2.Process(x);
+            x = _low3.Process(x);
 
-            x = (float)Math.Tanh(x * drive) * norm * 0.75f;
+            // 包络跟踪
+            var level = Math.Abs(x);
+            _envelope += (level - _envelope) * (level > _envelope ? attack : release);
 
-            // 信道底噪：轻微、带通后的沙沙声，是"无线电感"的关键
-            var white = (float)_random.NextDouble() * 2 - 1;
-            _hiss = _noiseFilter.Process(white);
-            x += _hiss * hiss;
+            // 把声音拉到一个固定响度（这就是“电台味”的核心）
+            var gain = Math.Clamp(targetLevel / Math.Max(_envelope, 1e-4f), 0.35f, maxGain);
+            x *= gain;
+
+            // 扬声器/前级的软削波
+            x = (float)Math.Tanh(x * drive) * norm;
+
+            // 底噪只在有声音的时候出现（相当于静噪门），安静时完全干净
+            var gate = Math.Clamp(_envelope * 14f, 0f, 1f);
+            if (gate > 0.001f)
+            {
+                var white = (float)_random.NextDouble() * 2 - 1;
+                _hiss = _noiseFilter.Process(white);
+                x += _hiss * hissLevel * gate;
+            }
 
             x = Math.Clamp(x, -1f, 1f);
 

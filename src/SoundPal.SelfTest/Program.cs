@@ -321,6 +321,25 @@ internal static class Program
         return frames == 0 ? 0 : 2 * Math.Sqrt(re * re + im * im) / frames;
     }
 
+
+    private static double RenderRadio(float level, int rate)
+    {
+        var radio = new RadioEffect(new ToneProvider(440, rate, 2, level)) { Severity = 0.6f, Enabled = true };
+        var buffer = new float[rate * 2 * 3];
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            var n = radio.Read(buffer, read, Math.Min(4096, buffer.Length - read));
+            if (n <= 0) break;
+            read += n;
+        }
+
+        double sum = 0;
+        var start = rate * 2;
+        for (var i = start; i < read; i++) sum += buffer[i] * (double)buffer[i];
+        return Math.Sqrt(sum / Math.Max(1, read - start));
+    }
+
     private static int RadioTest()
     {
         const int rate = 44100;
@@ -351,12 +370,35 @@ internal static class Program
 
         var bandStop = a5000 / Math.Max(1e-9, a440);
         var harmonic = a1320 / Math.Max(1e-9, a440);
-        var ok = a440 > 0.1 && bandStop < 0.10 && harmonic < 0.20;
+
+        // 静音输入：不该有任何底噪
+        var silentRadio = new RadioEffect(new ToneProvider(440, rate, 2, 0f)) { Severity = 0.6f, Enabled = true };
+        var silence = new float[rate * 2];
+        var silenceRead = 0;
+        while (silenceRead < silence.Length)
+        {
+            var n = silentRadio.Read(silence, silenceRead, Math.Min(4096, silence.Length - silenceRead));
+            if (n <= 0) break;
+            silenceRead += n;
+        }
+
+        double silenceRms = 0;
+        for (var i = rate; i < silenceRead; i++) silenceRms += silence[i] * (double)silence[i];
+        silenceRms = Math.Sqrt(silenceRms / Math.Max(1, silenceRead - rate));
+
+        // 压缩：小声 0.05 和大声 0.30，经过效果器后差距应该明显缩小
+        var quiet = RenderRadio(0.05f, rate);
+        var loud = RenderRadio(0.30f, rate);
+        var compressRatio = loud / Math.Max(1e-6, quiet);   // 输入差 6 倍
+
+        var ok = a440 > 0.1 && bandStop < 0.10 && harmonic < 0.20
+                 && silenceRms < 0.002 && compressRatio < 3.0;
 
         Console.WriteLine(
             $"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"radio\",\"tone440\":{a440:0.000}," +
             $"\"tone5000\":{a5000:0.000},\"bandStopRatio\":{bandStop:0.0000}," +
-            $"\"harmonic1320\":{harmonic:0.0000}}}");
+            $"\"harmonic1320\":{harmonic:0.0000},\"silenceRms\":{silenceRms:0.00000}," +
+            $"\"compressRatio\":{compressRatio:0.00}}}");
         return 0;
     }
 

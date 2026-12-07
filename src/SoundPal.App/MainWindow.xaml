@@ -81,7 +81,7 @@
                     </WrapPanel>
                     <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal"
                                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,2,0">
-                        <CheckBox x:Name="ChkSourceMonitor" Content="本地试听" VerticalAlignment="Center"
+                        <CheckBox x:Name="ChkSourceMonitor" Content="监听本地" VerticalAlignment="Center"
                                   Checked="SourceMonitor_Toggled" Unchecked="SourceMonitor_Toggled"/>
                         <Slider x:Name="SldSourceMon" Width="70" Minimum="0" Maximum="1.5" Value="1"
                                 Margin="8,0,0,0" VerticalAlignment="Center" ValueChanged="SourceMonitorVolume_Changed"/>

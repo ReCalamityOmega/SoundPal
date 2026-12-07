@@ -36,6 +36,7 @@ internal static class Program
                 "hotswap" => HotSwapTest(),
                 "seek" => SeekTest(),
                 "pause" => PauseTest(),
+                "monitor" => MonitorTest(),
                 _ => Unknown(command)
             };
         }
@@ -295,6 +296,68 @@ internal static class Program
             $"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"pause\",\"paused\":{(pausedFlag ? "true" : "false")}," +
             $"\"before\":{before.TotalSeconds:0.00},\"during\":{during.TotalSeconds:0.00},\"after\":{after.TotalSeconds:0.00}," +
             $"\"frozen\":{(frozen ? "true" : "false")},\"resumed\":{(resumed ? "true" : "false")}}}");
+
+        engine.Stop();
+        return 0;
+    }
+
+
+    // ------------------------------------------------------------------ monitor
+
+    private static int MonitorTest()
+    {
+        var render = AudioDevices.Find(AudioDevices.Render(), "CABLE")
+                     ?? throw new InvalidOperationException("CABLE Input not found");
+        var mic = AudioDevices.Find(AudioDevices.Capture(), "Pico Streaming Virtual Audio")
+                  ?? throw new InvalidOperationException("silent mic not found");
+        var tone = Path.Combine(Path.GetTempPath(), "am_tone.wav");
+        if (!File.Exists(tone)) WriteToneWav(tone, 440, 10);
+
+        using var engine = new AudioEngine();
+        engine.Start(new EngineOptions
+        {
+            MicDeviceId = mic.Id,
+            RenderDeviceId = render.Id,
+            MonitorDeviceId = render.Id, // 用虚拟声卡当监听设备，避免真的从音箱放出来
+            MonitorMixEnabled = false,
+            MonitorSourceEnabled = false
+        });
+        engine.SetSource(null, tone);
+        Thread.Sleep(300);
+
+        // 模拟界面：在 STA 线程上点开关（之前这里会抛 InvalidCastException 直接崩掉）
+        string? staError = null;
+        var toggledOn = false;
+        var toggledOff = false;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                engine.SetMonitorSource(true, 1f);
+                engine.SetMonitorMix(true, 1f);
+                Thread.Sleep(400);
+                toggledOn = engine.IsMonitoring;
+
+                engine.SetMonitorSource(false, 1f);
+                engine.SetMonitorMix(false, 1f);
+                Thread.Sleep(200);
+                toggledOff = !engine.IsMonitoring;
+            }
+            catch (Exception ex)
+            {
+                staError = ex.GetType().Name + ": " + ex.Message;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+
+        var ok = staError is null && toggledOn && toggledOff && engine.MonitorError is null;
+        Console.WriteLine(
+            $"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"monitor\",\"staError\":{Json(staError ?? "none")}," +
+            $"\"engineError\":{Json(engine.MonitorError ?? "none")},\"on\":{(toggledOn ? "true" : "false")}," +
+            $"\"off\":{(toggledOff ? "true" : "false")}}}");
 
         engine.Stop();
         return 0;

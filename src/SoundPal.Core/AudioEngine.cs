@@ -141,6 +141,9 @@ public sealed class AudioEngine : IDisposable
     public float OutputLevelDb => _masterTap?.PeakDb ?? -96f;
     public float PreClipLevelDb => _mixer?.PreClipPeakDb ?? -96f;
     public float DuckGainDb => _ducker?.CurrentGainDb ?? 0f;
+    /// <summary>最近一次监听流创建失败的原因（没有失败则为 null）。</summary>
+    public string? MonitorError { get; private set; }
+
     public bool IsMonitoring => _mixMonitorOut is not null || _sourceMonitorOut is not null;
     public long MonitorSamples => _mixTee?.BranchSamples ?? 0;
 
@@ -291,8 +294,8 @@ public sealed class AudioEngine : IDisposable
         if (!string.IsNullOrWhiteSpace(monitorId))
         {
             _monitorDevice = AudioDevices.Open(monitorId);
-            SetMonitorMix(options.MonitorMixEnabled, options.MonitorMixGain);
-            SetMonitorSource(options.MonitorSourceEnabled, options.MonitorSourceGain);
+            SetMonitorMixCore(options.MonitorMixEnabled, options.MonitorMixGain);
+            SetMonitorSourceCore(options.MonitorSourceEnabled, options.MonitorSourceGain);
         }
 
         _micCapture.StartRecording();
@@ -303,10 +306,14 @@ public sealed class AudioEngine : IDisposable
     }
 
     /// <summary>监听最终混音（对方听到的内容）。</summary>
-    public void SetMonitorMix(bool enabled, float gain)
+    public void SetMonitorMix(bool enabled, float gain) => RunOnMta(() => SetMonitorMixCore(enabled, gain));
+
+    private void SetMonitorMixCore(bool enabled, float gain)
     {
         lock (_monitorLock)
         {
+            try
+            {
             if (!enabled)
             {
                 StopMonitor(ref _mixMonitorOut);
@@ -325,14 +332,24 @@ public sealed class AudioEngine : IDisposable
             _mixMonitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
             _mixMonitorOut.Init(_mixMonitorVolume.ToWaveProvider());
             _mixMonitorOut.Play();
+            }
+            catch (Exception ex)
+            {
+                MonitorError = ex.Message;
+                StopMonitor(ref _mixMonitorOut);
+            }
         }
     }
 
     /// <summary>监听本地音源原始信号（不带效果、不被闪避压低），相当于自带一个小播放器。</summary>
-    public void SetMonitorSource(bool enabled, float gain)
+    public void SetMonitorSource(bool enabled, float gain) => RunOnMta(() => SetMonitorSourceCore(enabled, gain));
+
+    private void SetMonitorSourceCore(bool enabled, float gain)
     {
         lock (_monitorLock)
         {
+            try
+            {
             if (!enabled)
             {
                 StopMonitor(ref _sourceMonitorOut);
@@ -351,6 +368,12 @@ public sealed class AudioEngine : IDisposable
             _sourceMonitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
             _sourceMonitorOut.Init(_sourceMonitorVolume.ToWaveProvider());
             _sourceMonitorOut.Play();
+            }
+            catch (Exception ex)
+            {
+                MonitorError = ex.Message;
+                StopMonitor(ref _sourceMonitorOut);
+            }
         }
     }
 

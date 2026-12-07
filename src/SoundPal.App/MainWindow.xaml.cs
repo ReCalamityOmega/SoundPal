@@ -16,6 +16,7 @@ public partial class MainWindow : Window
 {
     private readonly AudioEngine _engine = new();
     private readonly DispatcherTimer _uiTimer;
+    private DispatcherTimer? _saveTimer;
     private readonly DispatcherTimer _recordTimer;
     private readonly AppSettings _settings;
     private readonly ObservableCollection<Track> _playlist = new();
@@ -46,6 +47,14 @@ public partial class MainWindow : Window
 
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _uiTimer.Tick += (_, _) => OnTick();
+
+        // 改动后立刻落盘（防抖 0.7 秒），避免被强杀时丢曲库
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _saveTimer.Tick += (_, _) =>
+        {
+            _saveTimer.Stop();
+            PersistSettings();
+        };
         _uiTimer.Start();
 
         _recordTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
@@ -227,6 +236,27 @@ public partial class MainWindow : Window
         var category = CurrentCategory;
         if (category is null) return;
         category.Tracks = _playlist.Select(t => t.Path).ToList();
+        SaveSoon();
+    }
+
+    /// <summary>改动后延时落盘，避免被强杀时丢掉曲库和设置。</summary>
+    private void SaveSoon()
+    {
+        if (_loading || _saveTimer is null) return;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    private void PersistSettings()
+    {
+        try
+        {
+            CaptureSettings().Save();
+        }
+        catch (Exception ex)
+        {
+            Log("settings save failed: " + ex.Message);
+        }
     }
 
     private void Renumber()
@@ -308,6 +338,7 @@ public partial class MainWindow : Window
     private void Device_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || !_engine.IsRunning) return;
+        SaveSoon();
         RestartEngine();
     }
 
@@ -766,6 +797,7 @@ public partial class MainWindow : Window
         var category = CurrentCategory;
         if (category is null) return;
         category.Mode = ModeName(CmbMode.SelectedIndex);
+        SaveSoon();
     }
 
     private void UpdateTitle()
@@ -1084,11 +1116,20 @@ public partial class MainWindow : Window
         TxSldB.Text = SldB.Value.ToString("0.00");
         _engine.SourceGain = (float)SldA.Value;
         _engine.MicGain = (float)SldB.Value;
+        SaveSoon();
     }
 
-    private void Fx_Changed(object sender, RoutedEventArgs e) => ApplyEffects();
+    private void Fx_Changed(object sender, RoutedEventArgs e)
+    {
+        ApplyEffects();
+        SaveSoon();
+    }
 
-    private void FxSlide_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => ApplyEffects();
+    private void FxSlide_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        ApplyEffects();
+        SaveSoon();
+    }
 
     private void ApplyEffects()
     {
@@ -1153,6 +1194,7 @@ public partial class MainWindow : Window
             ChkDuck.IsChecked == true,
             (float)SldDepth.Value,
             -35f, 80f, 400f, 1200f);
+        SaveSoon();
     }
 
     private void Monitor_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1160,17 +1202,20 @@ public partial class MainWindow : Window
         if (TxSldMon is null) return;
         TxSldMon.Text = SldMon.Value.ToString("0.00");
         _engine.MonitorGain = (float)SldMon.Value;
+        SaveSoon();
     }
 
     private void Minimize_Changed(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
+        SaveSoon();
     }
 
     private void Autostart_Changed(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
         SetAutostart(ChkAutostart.IsChecked == true);
+        SaveSoon();
     }
 
     // ------------------------------------------------------------- recording
@@ -1274,7 +1319,8 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        CaptureSettings().Save();
+        _saveTimer?.Stop();
+        PersistSettings();
 
         if (!_reallyExit && ChkMinimize.IsChecked == true)
         {

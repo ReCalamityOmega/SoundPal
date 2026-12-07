@@ -120,7 +120,7 @@ public sealed class RadioEffect : EffectBase
 
     public RadioEffect(ISampleProvider source) : base(source) { }
 
-    /// <summary>0 = 近处、干净的电台，1 = 远处、窄带、动静更平的电台。</summary>
+    /// <summary>0 = 近处、干净的电台，1 = 等于旧版的两倍强度（0.5 即旧版最大）。</summary>
     public float Severity
     {
         get => _severity;
@@ -131,9 +131,11 @@ public sealed class RadioEffect : EffectBase
     {
         var channels = WaveFormat.Channels;
         var rate = WaveFormat.SampleRate;
-        var d = _severity;
 
-        // 通信频带：掐掉低频，两级低通做成陡峭的高频滚降
+        // 滑块 0~1 对应内部强度 0~2：滑块 0.5 就是旧版的最大值，1.0 是原来的两倍
+        var d = _severity * 2f;
+
+        // 通信频带：掐掉低频，多级低通做成陡峭的高频滚降
         var lowCut = 400f + 120f * d;      // 400 Hz -> 520 Hz
         var highCut = 3000f - 500f * d;    // 3000 Hz -> 2500 Hz
         _high.HighPass(rate, lowCut, 0.72f);

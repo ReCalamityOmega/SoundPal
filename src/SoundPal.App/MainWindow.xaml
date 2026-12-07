@@ -212,13 +212,13 @@
                         <TextBlock Grid.Row="2" Text="无线电" VerticalAlignment="Center"/>
                         <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="2,3">
                             <CheckBox x:Name="ChkARadio" VerticalAlignment="Center" Checked="Fx_Changed" Unchecked="Fx_Changed"/>
-                            <Slider x:Name="SldADrive" Width="70" Minimum="0" Maximum="1" Value="0.6" Margin="5,0,0,0" ValueChanged="FxSlide_Changed"/>
-                            <TextBlock x:Name="TxADrive" Text="0.60" Margin="5,0,0,0" VerticalAlignment="Center" Foreground="#666"/>
+                            <Slider x:Name="SldADrive" Width="70" Minimum="0" Maximum="1" Value="0.5" Margin="5,0,0,0" ValueChanged="FxSlide_Changed"/>
+                            <TextBlock x:Name="TxADrive" Text="0.50" Margin="5,0,0,0" VerticalAlignment="Center" Foreground="#666"/>
                         </StackPanel>
                         <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Margin="2,3">
                             <CheckBox x:Name="ChkMRadio" VerticalAlignment="Center" Checked="Fx_Changed" Unchecked="Fx_Changed"/>
-                            <Slider x:Name="SldBDrive" Width="70" Minimum="0" Maximum="1" Value="0.6" Margin="5,0,0,0" ValueChanged="FxSlide_Changed"/>
-                            <TextBlock x:Name="TxBDrive" Text="0.60" Margin="5,0,0,0" VerticalAlignment="Center" Foreground="#666"/>
+                            <Slider x:Name="SldBDrive" Width="70" Minimum="0" Maximum="1" Value="0.5" Margin="5,0,0,0" ValueChanged="FxSlide_Changed"/>
+                            <TextBlock x:Name="TxBDrive" Text="0.50" Margin="5,0,0,0" VerticalAlignment="Center" Foreground="#666"/>
                         </StackPanel>
 
                         <TextBlock Grid.Row="3" Text="风噪" VerticalAlignment="Center"/>

@@ -41,10 +41,10 @@ public sealed class AppSettings
     public bool MWind { get; set; }
 
     public double ACutoff { get; set; } = 1200;
-    public double ARadioDrive { get; set; } = 0.6;
+    public double ARadioDrive { get; set; } = 0.5;
     public double AWindAmount { get; set; } = 0.35;
     public double BCutoff { get; set; } = 1200;
-    public double BRadioDrive { get; set; } = 0.6;
+    public double BRadioDrive { get; set; } = 0.5;
     public double BWindAmount { get; set; } = 0.35;
 
     public List<PlaylistCategory> Categories { get; set; } = new();

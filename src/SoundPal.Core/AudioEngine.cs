@@ -74,6 +74,8 @@ public sealed class AudioEngine : IDisposable
     private SwitchableSampleProvider? _processSwitch;
     private SwitchableSampleProvider? _fileSwitch;
     private PausableSampleProvider? _filePause;
+    private int? _currentProcessId;
+    private string? _currentFilePath;
     private VolumeSampleProvider? _micVolume;
     private VolumeSampleProvider? _sourceVolume;
 
@@ -393,102 +395,123 @@ public sealed class AudioEngine : IDisposable
 
         lock (_sourceLock)
         {
-            // detach first so the audio thread is never reading a disposed provider
-            var oldCapture = _processCapture;
-            var oldBuffer = _processBuffer;
-            var oldFile = _fileReader;
-            _processCapture = null;
-            _processBuffer = null;
-            _fileReader = null;
-            _fileSeek = null;
+            // 只重建真正变化的那一路：切抓取软件时不能再碰本地音频，否则歌会从头重放
+            var processChanged = processId != _currentProcessId;
+            var fileChanged = !string.Equals(filePath ?? string.Empty, _currentFilePath ?? string.Empty,
+                StringComparison.OrdinalIgnoreCase);
 
-            ISampleProvider? processProvider = null;
-            ISampleProvider? fileProvider = null;
-            try
+            if (!processChanged && !fileChanged) return;
+
+            if (processChanged)
             {
-                if (processId is int pid)
+                var oldCapture = _processCapture;
+                _processCapture = null;
+                _processBuffer = null;
+
+                ISampleProvider? processProvider = null;
+                try
                 {
-                    var capture = new ProcessLoopbackCapture(pid);
-                    capture.Start();
-                    var buffer = new BufferedWaveProvider(capture.WaveFormat)
+                    if (processId is int pid)
                     {
-                        BufferDuration = TimeSpan.FromMilliseconds(250),
-                        DiscardOnBufferOverflow = true
-                    };
-                    capture.DataAvailable += (_, e) => buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
-                    _processCapture = capture;
-                    _processBuffer = buffer;
-                    processProvider = ToEngineFormat(buffer.ToSampleProvider());
+                        var capture = new ProcessLoopbackCapture(pid);
+                        capture.Start();
+                        var buffer = new BufferedWaveProvider(capture.WaveFormat)
+                        {
+                            BufferDuration = TimeSpan.FromMilliseconds(250),
+                            DiscardOnBufferOverflow = true
+                        };
+                        capture.DataAvailable += (_, e) => buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
+                        _processCapture = capture;
+                        _processBuffer = buffer;
+                        processProvider = ToEngineFormat(buffer.ToSampleProvider());
+                    }
                 }
-
-                if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+                finally
                 {
-                    var reader = new AudioFileReader(filePath);
-                    _fileReader = reader;
-                    _fileSeek = new SeekableFileProvider(reader);
-                    _fileEnded = false;
-                    _filePause = new PausableSampleProvider(
-                        new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true));
-                    fileProvider = _filePause;
+                    processSwitch.SwitchTo(processProvider);
                 }
-            }
-            finally
-            {
-                // switch both slots at once; missing ones become silence
-                processSwitch.SwitchTo(processProvider);
-                fileSwitch.SwitchTo(fileProvider);
+
+                try { oldCapture?.Stop(); } catch { /* ignore */ }
+                oldCapture?.Dispose();
+                _currentProcessId = processId;
             }
 
-            // dispose the previous sources only after they are detached
-            try { oldCapture?.Stop(); } catch { /* ignore */ }
-            oldCapture?.Dispose();
-            oldFile?.Dispose();
-            _ = oldBuffer;
+            if (fileChanged)
+            {
+                var oldFile = _fileReader;
+                _fileReader = null;
+                _fileSeek = null;
+                _filePause = null;
+
+                ISampleProvider? fileProvider = null;
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+                    {
+                        var reader = new AudioFileReader(filePath);
+                        _fileReader = reader;
+                        _fileSeek = new SeekableFileProvider(reader);
+                        _fileEnded = false;
+                        _filePause = new PausableSampleProvider(
+                            new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true));
+                        fileProvider = _filePause;
+                    }
+                }
+                finally
+                {
+                    fileSwitch.SwitchTo(fileProvider);
+                }
+
+                oldFile?.Dispose();
+                _currentFilePath = filePath;
+            }
         }
     }
 
-    public void Stop()
-    {
-        _running = false;
-
-        lock (_sourceLock)
-        {
-            try { _processCapture?.Stop(); } catch { /* ignore */ }
-            _processCapture?.Dispose(); _processCapture = null;
-            _processBuffer = null;
-            _fileReader?.Dispose(); _fileReader = null;
+    public void Stop()
+    {
+        _running = false;
+
+        lock (_sourceLock)
+        {
+            try { _processCapture?.Stop(); } catch { /* ignore */ }
+            _processCapture?.Dispose(); _processCapture = null;
+            _processBuffer = null;
+            _fileReader?.Dispose(); _fileReader = null;
             _fileSeek = null;
-            _processSwitch?.SwitchTo(null);
-            _fileSwitch?.SwitchTo(null);
-        }
-
-        try { _micCapture?.StopRecording(); } catch { /* ignore */ }
-        try { _output?.Stop(); } catch { /* ignore */ }
-
-        lock (_monitorLock)
-        {
-            StopMonitor(ref _mixMonitorOut);
-            StopMonitor(ref _sourceMonitorOut);
-            _mixMonitorVolume = null;
-            _sourceMonitorVolume = null;
-            _mixTee = null;
-            _sourceTee = null;
-            _monitorDevice?.Dispose();
-            _monitorDevice = null;
-        }
-
-        _output?.Dispose(); _output = null;
-        _micCapture?.Dispose(); _micCapture = null;
-
-        _micBuffer = null;
-        _micTap = null; _sourceTap = null; _masterTap = null;
-        _micVolume = null; _sourceVolume = null;
-        _ducker = null; _mixer = null;
-        _processSwitch = null; _fileSwitch = null; _filePause = null;
-        SourceEffects = null; MicEffects = null;
-
-        _renderDevice?.Dispose(); _renderDevice = null;
-        _micDevice?.Dispose(); _micDevice = null;
+            _currentProcessId = null;
+            _currentFilePath = null;
+            _processSwitch?.SwitchTo(null);
+            _fileSwitch?.SwitchTo(null);
+        }
+
+        try { _micCapture?.StopRecording(); } catch { /* ignore */ }
+        try { _output?.Stop(); } catch { /* ignore */ }
+
+        lock (_monitorLock)
+        {
+            StopMonitor(ref _mixMonitorOut);
+            StopMonitor(ref _sourceMonitorOut);
+            _mixMonitorVolume = null;
+            _sourceMonitorVolume = null;
+            _mixTee = null;
+            _sourceTee = null;
+            _monitorDevice?.Dispose();
+            _monitorDevice = null;
+        }
+
+        _output?.Dispose(); _output = null;
+        _micCapture?.Dispose(); _micCapture = null;
+
+        _micBuffer = null;
+        _micTap = null; _sourceTap = null; _masterTap = null;
+        _micVolume = null; _sourceVolume = null;
+        _ducker = null; _mixer = null;
+        _processSwitch = null; _fileSwitch = null; _filePause = null;
+        SourceEffects = null; MicEffects = null;
+
+        _renderDevice?.Dispose(); _renderDevice = null;
+        _micDevice?.Dispose(); _micDevice = null;
     }
 
     private static ISampleProvider ToEngineFormat(ISampleProvider provider)

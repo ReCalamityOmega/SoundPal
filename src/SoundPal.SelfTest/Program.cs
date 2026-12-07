@@ -37,6 +37,7 @@ internal static class Program
                 "hotswap" => HotSwapTest(),
                 "seek" => SeekTest(),
                 "pause" => PauseTest(),
+                "switch" => SwitchTest(),
                 "monitor" => MonitorTest(),
                 "radio" => RadioTest(),
                 _ => Unknown(command)
@@ -400,6 +401,49 @@ internal static class Program
             $"\"tone5000\":{a5000:0.000},\"bandStopRatio\":{bandStop:0.0000}," +
             $"\"harmonic1320\":{harmonic:0.0000},\"silenceRms\":{silenceRms:0.00000}," +
             $"\"compressRatio\":{compressRatio:0.00}}}");
+        return 0;
+    }
+
+
+    // ------------------------------------------------------------------ switch
+
+    /// <summary>切换抓取软件时，本地音频不能被重置（回归 1.0.0 的自动重播 bug）。</summary>
+    private static int SwitchTest()
+    {
+        var render = AudioDevices.Find(AudioDevices.Render(), "CABLE")
+                     ?? throw new InvalidOperationException("CABLE Input not found");
+        var mic = AudioDevices.Find(AudioDevices.Capture(), "Pico Streaming Virtual Audio")
+                  ?? throw new InvalidOperationException("silent mic not found");
+        var tone = Path.Combine(Path.GetTempPath(), "am_tone.wav");
+        if (!File.Exists(tone)) WriteToneWav(tone, 440, 10);
+
+        using var engine = new AudioEngine();
+        engine.Start(new EngineOptions { MicDeviceId = mic.Id, RenderDeviceId = render.Id });
+        engine.SetSource(null, tone);
+        Thread.Sleep(1200);
+        var before = engine.FilePosition;
+
+        string? error = null;
+        try
+        {
+            engine.SetSource(Environment.ProcessId, tone);   // 切“抓取软件”，文件路径不变
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+        }
+
+        Thread.Sleep(800);
+        var after = engine.FilePosition;
+        var advanced = (after - before).TotalMilliseconds > 400;
+        var ok = error is null && advanced && after.TotalSeconds > before.TotalSeconds;
+
+        Console.WriteLine(
+            $"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"switch\",\"error\":{Json(error ?? "none")}," +
+            $"\"before\":{before.TotalSeconds:0.00},\"after\":{after.TotalSeconds:0.00}," +
+            $"\"advanced\":{(advanced ? "true" : "false")}}}");
+
+        engine.Stop();
         return 0;
     }
 

@@ -227,10 +227,12 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ProgressBar">
-                        <Border Background="{StaticResource TrackIdle}" CornerRadius="4" Height="8" ClipToBounds="True">
+                        <Grid>
+                            <Border x:Name="PART_Track" Background="{StaticResource TrackIdle}"
+                                    CornerRadius="4" Height="8" ClipToBounds="True"/>
                             <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="4"
-                                    Background="{TemplateBinding Foreground}"/>
-                        </Border>
+                                    Height="8" Background="{TemplateBinding Foreground}"/>
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>

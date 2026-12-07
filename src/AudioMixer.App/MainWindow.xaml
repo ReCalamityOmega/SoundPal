@@ -26,12 +26,12 @@
                 <!-- 模式 -->
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="RbProcess" Content="抓外部软件" IsChecked="True"
+                        <RadioButton x:Name="RbProcess" Content="抓外部软件" IsChecked="True" GroupName="SourceMode"
                                      VerticalAlignment="Center" Checked="SourceMode_Changed"/>
                         <ComboBox x:Name="CmbProcess" Width="330" Margin="10,0,6,0" IsEditable="True"/>
                         <Button Content="刷新列表" Padding="10,3" Click="RefreshProcesses_Click"/>
                     </StackPanel>
-                    <RadioButton x:Name="RbFile" Content="播放本地音频" Margin="0,7,0,0"
+                    <RadioButton x:Name="RbFile" Content="播放本地音频" Margin="0,7,0,0" GroupName="SourceMode"
                                  Checked="SourceMode_Changed"/>
                 </StackPanel>
 

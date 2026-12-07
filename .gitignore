@@ -1,0 +1,18 @@
+# build output
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+.vscode/
+
+# local artifacts
+*.log
+ui.png
+demo-c.wav
+test-*.wav
+
+# OS
+Thumbs.db
+.DS_Store

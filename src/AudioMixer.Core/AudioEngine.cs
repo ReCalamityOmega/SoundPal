@@ -1,0 +1,564 @@
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace AudioMixer.Core;
+
+public sealed class EngineOptions
+{
+    public int? ProcessId { get; set; }
+    public string? FilePath { get; set; }
+
+    public required string MicDeviceId { get; set; }
+    public required string RenderDeviceId { get; set; }
+
+    /// <summary>Optional local monitor device (usually the headphones). Null = monitoring off.</summary>
+    public string? MonitorDeviceId { get; set; }
+    public float MonitorGain { get; set; } = 1.0f;
+
+    public float SourceGain { get; set; } = 1.0f;
+    public float MicGain { get; set; } = 1.0f;
+
+    public EffectSettings SourceEffects { get; set; } = new();
+    public EffectSettings MicEffects { get; set; } = new();
+
+    public bool DuckingEnabled { get; set; } = true;
+    public float DuckDepthDb { get; set; } = 10f;
+    public float DuckThresholdDb { get; set; } = -35f;
+    public float DuckAttackMs { get; set; } = 80f;
+    public float DuckHoldMs { get; set; } = 400f;
+    public float DuckReleaseMs { get; set; } = 1200f;
+}
+
+/// <summary>Initial effect configuration for one source.</summary>
+public sealed class EffectSettings
+{
+    public bool Muffle { get; set; }
+    public float MuffleCutoff { get; set; } = 1200f;
+    public bool Radio { get; set; }
+    public float RadioDrive { get; set; } = 0.6f;
+    public bool Wind { get; set; }
+    public float WindAmount { get; set; } = 0.35f;
+}
+
+/// <summary>
+/// Mixes the microphone (always) and an optional source A into a virtual output
+/// device. The engine runs continuously so C stays usable as a microphone even
+/// while nothing is being mixed; source A can be swapped at runtime.
+/// </summary>
+public sealed class AudioEngine : IDisposable
+{
+    public const int SampleRate = 44100;
+    public const int Channels = 2;
+
+    private readonly object _sourceLock = new();
+
+    private MMDevice? _renderDevice;
+    private MMDevice? _micDevice;
+
+    private WasapiCapture? _micCapture;
+    private BufferedWaveProvider? _micBuffer;
+
+    private ProcessLoopbackCapture? _processCapture;
+    private BufferedWaveProvider? _processBuffer;
+    private AudioFileReader? _fileReader;
+    private SeekableFileProvider? _fileSeek;
+
+    private SwitchableSampleProvider? _sourceSwitch;
+    private VolumeSampleProvider? _micVolume;
+    private VolumeSampleProvider? _sourceVolume;
+
+    private LevelTap? _micTap;
+    private LevelTap? _sourceTap;
+    private LevelTap? _masterTap;
+
+    private DuckingProvider? _ducker;
+    private SimpleMixer? _mixer;
+    private WasapiOut? _output;
+
+    private MMDevice? _monitorDevice;
+    private WasapiOut? _monitorOut;
+    private TeeSampleProvider? _tee;
+    private VolumeSampleProvider? _monitorVolume;
+
+    private volatile bool _running;
+    private volatile bool _fileEnded;
+
+    public bool IsRunning => _running;
+    public bool HasSource => _sourceSwitch?.HasSource ?? false;
+
+    /// <summary>True once a file source reached its end (poll it from the UI, then call ClearFileEnded).</summary>
+    public bool FileEnded => _fileEnded;
+    public void ClearFileEnded() => _fileEnded = false;
+
+    public TimeSpan FilePosition
+    {
+        get
+        {
+            try { return _fileReader?.CurrentTime ?? TimeSpan.Zero; }
+            catch { return TimeSpan.Zero; }
+        }
+    }
+
+    public TimeSpan FileDuration
+    {
+        get
+        {
+            try { return _fileReader?.TotalTime ?? TimeSpan.Zero; }
+            catch { return TimeSpan.Zero; }
+        }
+    }
+
+    /// <summary>Jump to a position inside the current file (applied on the audio thread).</summary>
+    public void Seek(TimeSpan position)
+    {
+        if (position < TimeSpan.Zero) position = TimeSpan.Zero;
+        _fileSeek?.Seek(position);
+    }
+    public float MicLevelDb => _micTap?.PeakDb ?? -96f;
+    public float SourceLevelDb => _sourceTap?.PeakDb ?? -96f;
+    public float OutputLevelDb => _masterTap?.PeakDb ?? -96f;
+    public float PreClipLevelDb => _mixer?.PreClipPeakDb ?? -96f;
+    public float DuckGainDb => _ducker?.CurrentGainDb ?? 0f;
+    public bool IsMonitoring => _monitorOut is not null;
+    public long MonitorSamples => _tee?.BranchSamples ?? 0;
+
+    public EffectChain? SourceEffects { get; private set; }
+    public EffectChain? MicEffects { get; private set; }
+
+    public float MicGain
+    {
+        get => _micVolume?.Volume ?? 1f;
+        set { if (_micVolume is not null) _micVolume.Volume = value; }
+    }
+
+    public float SourceGain
+    {
+        get => _sourceVolume?.Volume ?? 1f;
+        set { if (_sourceVolume is not null) _sourceVolume.Volume = value; }
+    }
+
+    public float MonitorGain
+    {
+        get => _monitorVolume?.Volume ?? 1f;
+        set { if (_monitorVolume is not null) _monitorVolume.Volume = value; }
+    }
+
+    public void SetDucking(bool enabled, float depthDb, float thresholdDb, float attackMs, float holdMs, float releaseMs)
+    {
+        var ducker = _ducker;
+        if (ducker is null) return;
+        ducker.Enabled = enabled;
+        ducker.DepthDb = depthDb;
+        ducker.ThresholdDb = thresholdDb;
+        ducker.AttackMs = attackMs;
+        ducker.HoldMs = holdMs;
+        ducker.ReleaseMs = releaseMs;
+    }
+
+    public void Start(EngineOptions options) => RunOnMta(() => StartCore(options));
+
+    public void SetSource(int? processId, string? filePath) => RunOnMta(() => SetSourceCore(processId, filePath));
+
+    public void ClearSource() => RunOnMta(() => SetSourceCore(null, null));
+
+    private static void RunOnMta(Action action)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception ex) { error = ex; }
+        })
+        {
+            IsBackground = true,
+            Name = "audio-engine-op"
+        };
+        thread.SetApartmentState(ApartmentState.MTA);
+        thread.Start();
+        thread.Join();
+
+        if (error is not null) throw new InvalidOperationException(error.Message, error);
+    }
+
+    private void StartCore(EngineOptions options)
+    {
+        Stop();
+
+        _renderDevice = AudioDevices.Open(options.RenderDeviceId);
+        _micDevice = AudioDevices.Open(options.MicDeviceId);
+
+        var inputs = new List<ISampleProvider>();
+
+        // ---- microphone (always on: C stays a working mic) ------------------
+        _micCapture = new WasapiCapture(_micDevice);
+        _micBuffer = new BufferedWaveProvider(_micCapture.WaveFormat)
+        {
+            BufferDuration = TimeSpan.FromMilliseconds(500),
+            DiscardOnBufferOverflow = true
+        };
+        var micBuffer = _micBuffer;
+        _micCapture.DataAvailable += (_, e) => micBuffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
+
+        var micChain = ToEngineFormat(micBuffer.ToSampleProvider());
+        MicEffects = new EffectChain(micChain)
+        {
+            MuffleEnabled = options.MicEffects.Muffle,
+            MuffleCutoff = options.MicEffects.MuffleCutoff,
+            RadioEnabled = options.MicEffects.Radio,
+            RadioDrive = options.MicEffects.RadioDrive,
+            WindEnabled = options.MicEffects.Wind,
+            WindAmount = options.MicEffects.WindAmount
+        };
+        _micTap = new LevelTap(MicEffects);
+        _micVolume = new VolumeSampleProvider(_micTap) { Volume = options.MicGain };
+        inputs.Add(_micVolume);
+
+        // ---- source A slot (can be swapped at runtime) ---------------------
+        _sourceSwitch = new SwitchableSampleProvider();
+        SourceEffects = new EffectChain(_sourceSwitch)
+        {
+            MuffleEnabled = options.SourceEffects.Muffle,
+            MuffleCutoff = options.SourceEffects.MuffleCutoff,
+            RadioEnabled = options.SourceEffects.Radio,
+            RadioDrive = options.SourceEffects.RadioDrive,
+            WindEnabled = options.SourceEffects.Wind,
+            WindAmount = options.SourceEffects.WindAmount
+        };
+        _sourceTap = new LevelTap(SourceEffects);
+        _sourceVolume = new VolumeSampleProvider(_sourceTap) { Volume = options.SourceGain };
+
+        _ducker = new DuckingProvider(_sourceVolume)
+        {
+            Enabled = options.DuckingEnabled,
+            DepthDb = options.DuckDepthDb,
+            ThresholdDb = options.DuckThresholdDb,
+            AttackMs = options.DuckAttackMs,
+            HoldMs = options.DuckHoldMs,
+            ReleaseMs = options.DuckReleaseMs,
+            DetectorDb = () => _micTap?.PeakDb ?? -96f
+        };
+        inputs.Add(_ducker);
+
+        // ---- mix + render --------------------------------------------------
+        _mixer = new SimpleMixer(inputs);
+        _masterTap = new LevelTap(_mixer);
+
+        if (!string.IsNullOrWhiteSpace(options.MonitorDeviceId))
+        {
+            _monitorDevice = AudioDevices.Open(options.MonitorDeviceId);
+            _tee = new TeeSampleProvider(_masterTap, TimeSpan.FromMilliseconds(500));
+            _monitorVolume = new VolumeSampleProvider(_tee.CreateBranch()) { Volume = options.MonitorGain };
+            _monitorOut = new WasapiOut(_monitorDevice, AudioClientShareMode.Shared, true, 150);
+            _monitorOut.Init(_monitorVolume.ToWaveProvider());
+            _monitorOut.Play();
+        }
+
+        _output = new WasapiOut(_renderDevice, AudioClientShareMode.Shared, true, 100);
+        _output.Init(_tee is not null ? _tee.ToWaveProvider() : _masterTap.ToWaveProvider());
+        _output.Play();
+
+        _micCapture.StartRecording();
+        _running = true;
+
+        if (options.ProcessId is not null || !string.IsNullOrWhiteSpace(options.FilePath))
+            SetSourceCore(options.ProcessId, options.FilePath);
+    }
+
+    private void SetSourceCore(int? processId, string? filePath)
+    {
+        var switchable = _sourceSwitch;
+        if (switchable is null) return;
+
+        lock (_sourceLock)
+        {
+            // detach first so the audio thread is never reading a disposed provider
+            var oldCapture = _processCapture;
+            var oldBuffer = _processBuffer;
+            var oldFile = _fileReader;
+            _processCapture = null;
+            _processBuffer = null;
+            _fileReader = null;
+            _fileSeek = null;
+
+            ISampleProvider? provider = null;
+            try
+            {
+                if (processId is int pid)
+                {
+                    var capture = new ProcessLoopbackCapture(pid);
+                    capture.Start();
+                    var buffer = new BufferedWaveProvider(capture.WaveFormat)
+                    {
+                        BufferDuration = TimeSpan.FromMilliseconds(500),
+                        DiscardOnBufferOverflow = true
+                    };
+                    capture.DataAvailable += (_, e) => buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
+                    _processCapture = capture;
+                    _processBuffer = buffer;
+                    provider = ToEngineFormat(buffer.ToSampleProvider());
+                }
+                else if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+                {
+                    var reader = new AudioFileReader(filePath);
+                    _fileReader = reader;
+                    _fileSeek = new SeekableFileProvider(reader);
+                    _fileEnded = false;
+                    provider = new EndDetector(ToEngineFormat(_fileSeek), () => _fileEnded = true);
+                }
+            }
+            catch
+            {
+                provider = null;
+                throw;
+            }
+            finally
+            {
+                switchable.SwitchTo(provider);
+            }
+
+            // dispose the previous source only after it is detached
+            try { oldCapture?.Stop(); } catch { /* ignore */ }
+            oldCapture?.Dispose();
+            oldFile?.Dispose();
+            _ = oldBuffer;
+        }
+    }
+
+    public void Stop()
+    {
+        _running = false;
+
+        lock (_sourceLock)
+        {
+            try { _processCapture?.Stop(); } catch { /* ignore */ }
+            _processCapture?.Dispose(); _processCapture = null;
+            _processBuffer = null;
+            _fileReader?.Dispose(); _fileReader = null;
+            _fileSeek = null;
+            _sourceSwitch?.SwitchTo(null);
+        }
+
+        try { _micCapture?.StopRecording(); } catch { /* ignore */ }
+        try { _output?.Stop(); } catch { /* ignore */ }
+        try { _monitorOut?.Stop(); } catch { /* ignore */ }
+
+        _monitorOut?.Dispose(); _monitorOut = null;
+        _monitorDevice?.Dispose(); _monitorDevice = null;
+        _monitorVolume = null; _tee = null;
+
+        _output?.Dispose(); _output = null;
+        _micCapture?.Dispose(); _micCapture = null;
+
+        _micBuffer = null;
+        _micTap = null; _sourceTap = null; _masterTap = null;
+        _micVolume = null; _sourceVolume = null;
+        _ducker = null; _mixer = null;
+        _sourceSwitch = null;
+        SourceEffects = null; MicEffects = null;
+
+        _renderDevice?.Dispose(); _renderDevice = null;
+        _micDevice?.Dispose(); _micDevice = null;
+    }
+
+    private static ISampleProvider ToEngineFormat(ISampleProvider provider)
+    {
+        if (provider.WaveFormat.SampleRate != SampleRate)
+            provider = new WdlResamplingSampleProvider(provider, SampleRate);
+        if (provider.WaveFormat.Channels == 1)
+            provider = new MonoToStereoSampleProvider(provider);
+        return provider;
+    }
+
+    public void Dispose() => Stop();
+}
+
+/// <summary>Small helpers for audio files.</summary>
+public static class AudioFileInfo
+{
+    public static TimeSpan Duration(string path)
+    {
+        try
+        {
+            using var reader = new AudioFileReader(path);
+            return reader.TotalTime;
+        }
+        catch
+        {
+            return TimeSpan.Zero;
+        }
+    }
+}
+
+/// <summary>Signals when the wrapped provider runs dry (end of file).</summary>
+internal sealed class EndDetector : ISampleProvider
+{
+    private readonly ISampleProvider _source;
+    private readonly Action _onEnd;
+    private int _emptyReads;
+
+    public EndDetector(ISampleProvider source, Action onEnd)
+    {
+        _source = source;
+        _onEnd = onEnd;
+    }
+
+    public WaveFormat WaveFormat => _source.WaveFormat;
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        var read = _source.Read(buffer, offset, count);
+        if (read > 0)
+        {
+            _emptyReads = 0;
+            return read;
+        }
+
+        if (++_emptyReads >= 3) _onEnd();
+        return read;
+    }
+}
+
+/// <summary>Stereo mixer that always fills the requested buffer and clips at full scale.</summary>
+public sealed class SimpleMixer : ISampleProvider
+{
+    private readonly MixingSampleProvider _inner;
+    private volatile float _preClipPeakDb = -96f;
+
+    public SimpleMixer(IEnumerable<ISampleProvider> inputs)
+    {
+        _inner = new MixingSampleProvider(inputs) { ReadFully = true };
+        WaveFormat = _inner.WaveFormat;
+    }
+
+    public WaveFormat WaveFormat { get; }
+    public float PreClipPeakDb => _preClipPeakDb;
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        Array.Clear(buffer, offset, count);
+        _inner.Read(buffer, offset, count);
+
+        var prePeak = 0f;
+        for (var i = 0; i < count; i++)
+        {
+            var a = Math.Abs(buffer[offset + i]);
+            if (a > prePeak) prePeak = a;
+        }
+        _preClipPeakDb = prePeak <= 1e-6f ? -96f : 20f * MathF.Log10(prePeak);
+
+        for (var i = 0; i < count; i++)
+        {
+            var v = buffer[offset + i];
+            if (v > 1f) v = 1f;
+            else if (v < -1f) v = -1f;
+            buffer[offset + i] = v;
+        }
+
+        return count;
+    }
+}
+
+/// <summary>Passes audio through and records its peak level (dBFS, smoothed).</summary>
+public sealed class LevelTap : ISampleProvider
+{
+    private readonly ISampleProvider _source;
+    private volatile float _peakDb = -96f;
+
+    public LevelTap(ISampleProvider source) => _source = source;
+    public WaveFormat WaveFormat => _source.WaveFormat;
+    public float PeakDb => _peakDb;
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        var read = _source.Read(buffer, offset, count);
+        if (read <= 0)
+        {
+            _peakDb = Math.Max(-96f, _peakDb - 0.2f);
+            return read;
+        }
+
+        var peak = 0f;
+        for (var i = 0; i < read; i++)
+        {
+            var v = Math.Abs(buffer[offset + i]);
+            if (v > peak) peak = v;
+        }
+
+        var db = peak <= 1e-6f ? -96f : 20f * MathF.Log10(peak);
+        _peakDb = db > _peakDb ? db : Math.Max(-96f, _peakDb - 3f);
+        return read;
+    }
+}
+
+/// <summary>Attenuates its source while the detector (microphone) is above threshold.</summary>
+public sealed class DuckingProvider : ISampleProvider
+{
+    private readonly ISampleProvider _source;
+    private double _gain = 1.0;
+    private int _holdSamples;
+    private float _depthDb = 10f;
+
+    public DuckingProvider(ISampleProvider source) => _source = source;
+
+    public WaveFormat WaveFormat => _source.WaveFormat;
+
+    public bool Enabled { get; set; } = true;
+    public float DepthDb { get => _depthDb; set => _depthDb = value; }
+    public float ThresholdDb { get; set; } = -35f;
+    public float AttackMs { get; set; } = 80f;
+    public float HoldMs { get; set; } = 400f;
+    public float ReleaseMs { get; set; } = 1200f;
+    public Func<float> DetectorDb { get; set; } = () => -96f;
+
+    public float CurrentGainDb => _gain <= 1e-6 ? -120f : (float)(20 * Math.Log10(_gain));
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        var read = _source.Read(buffer, offset, count);
+        if (read <= 0) return read;
+
+        var detector = DetectorDb();
+        var duckGain = Math.Pow(10, -DepthDb / 20.0);
+        var frames = read / Math.Max(1, WaveFormat.Channels);
+
+        if (!Enabled)
+        {
+            if (Math.Abs(_gain - 1.0) < 1e-4) return read;
+            Recover(buffer, offset, read);
+            return read;
+        }
+
+        if (detector > ThresholdDb)
+            _holdSamples = (int)(HoldMs * 0.001 * AudioEngine.SampleRate);
+
+        var active = detector > ThresholdDb;
+        if (!active && _holdSamples > 0)
+        {
+            _holdSamples -= frames;
+            active = _holdSamples > 0;
+        }
+
+        var target = active ? duckGain : 1.0;
+        var ms = target < _gain ? AttackMs : ReleaseMs;
+        var k = 1 - Math.Exp(-1.0 / Math.Max(1.0, ms * 0.001 * WaveFormat.SampleRate));
+
+        for (var i = 0; i < read; i++)
+        {
+            _gain += (target - _gain) * k;
+            buffer[offset + i] *= (float)_gain;
+        }
+
+        return read;
+    }
+
+    private void Recover(float[] buffer, int offset, int read)
+    {
+        var k = 1 - Math.Exp(-1.0 / Math.Max(1.0, ReleaseMs * 0.001 * WaveFormat.SampleRate));
+        for (var i = 0; i < read; i++)
+        {
+            _gain += (1.0 - _gain) * k;
+            buffer[offset + i] *= (float)_gain;
+        }
+    }
+}

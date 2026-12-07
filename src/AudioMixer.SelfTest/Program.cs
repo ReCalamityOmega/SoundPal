@@ -1,0 +1,955 @@
+using System.Diagnostics;
+using AudioMixer.Core;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace AudioMixer.SelfTest;
+
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        var command = args.Length > 0 ? args[0].ToLowerInvariant() : "list";
+        var options = Parse(args.Skip(1).ToArray());
+
+        try
+        {
+            return command switch
+            {
+                "list" => List(),
+                "loop" => Loop(options),
+                "proc" => Proc(options),
+                "mic" => Mic(options),
+                "freq" => Freq(options),
+                "tone" => Tone(options),
+                "gen" => Gen(options),
+                "engine" => EngineTest(options),
+                "mix" => MixTest(),
+                "chain" => ChainTest(options),
+                "pull" => PullTest(options),
+                "spikes" => Spikes(options),
+                "e2e" => E2E(options),
+                "fft" => Fft(options),
+                "chainout" => ChainOut(options),
+                "duck" => DuckTest(),
+                "hotswap" => HotSwapTest(),
+                "seek" => SeekTest(),
+                _ => Unknown(command)
+            };
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"{{\"ok\":false,\"error\":{Json(ex.GetType().Name)},\"message\":{Json(ex.Message)}}}");
+            return 2;
+        }
+    }
+
+    private static int Unknown(string command)
+    {
+        Console.WriteLine($"{{\"ok\":false,\"error\":\"unknown-command\",\"command\":{Json(command)}}}");
+        return 2;
+    }
+
+    // ------------------------------------------------------------------ list
+
+    private static int List()
+    {
+        Console.WriteLine("{\"render\":[");
+        var render = AudioDevices.Render();
+        for (var i = 0; i < render.Count; i++)
+            Console.WriteLine($"  {{\"name\":{Json(render[i].Name)},\"default\":{(render[i].IsDefault ? "true" : "false")}}}{(i < render.Count - 1 ? "," : "")}");
+        Console.WriteLine("],\"capture\":[");
+        var capture = AudioDevices.Capture();
+        for (var i = 0; i < capture.Count; i++)
+            Console.WriteLine($"  {{\"name\":{Json(capture[i].Name)},\"default\":{(capture[i].IsDefault ? "true" : "false")}}}{(i < capture.Count - 1 ? "," : "")}");
+        Console.WriteLine("],\"ok\":true}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ loop
+    // Plays a 440 Hz tone into a render endpoint and records a capture endpoint,
+    // to prove the virtual cable really carries audio end-to-end.
+
+    private static int Loop(Dictionary<string, string> options)
+    {
+        var renderFragment = Get(options, "render", "ToDesk");
+        var recordFragment = Get(options, "record", "ToDesk");
+        var seconds = GetInt(options, "seconds", 4);
+        var outPath = Get(options, "out", Path.Combine(Path.GetTempPath(), "am_loop.wav"));
+
+        var render = AudioDevices.Find(AudioDevices.Render(), renderFragment)
+                     ?? throw new InvalidOperationException("render device not found: " + renderFragment);
+        var record = AudioDevices.Find(AudioDevices.Capture(), recordFragment)
+                     ?? throw new InvalidOperationException("capture device not found: " + recordFragment);
+
+        var renderDevice = AudioDevices.Open(render.Id);
+
+        using var recorder = new WavRecorder();
+        recorder.Start(record.Id, outPath);
+        Thread.Sleep(300);
+
+        var rate = GetInt(options, "rate", 48000);
+        var tone = new ToneProvider(440, rate, 2);
+        using (var output = new WasapiOut(renderDevice, AudioClientShareMode.Shared, false, 100))
+        {
+            output.Init(tone.ToWaveProvider());
+            output.Play();
+            Thread.Sleep(seconds * 1000);
+            output.Stop();
+        }
+        Thread.Sleep(300);
+        recorder.Stop();
+
+        var stats = Analyze(outPath);
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"loop\",\"render\":{Json(render.Name)},\"record\":{Json(record.Name)},\"seconds\":{seconds},\"wav\":{Json(outPath)},\"bytes\":{recorder.BytesWritten},\"rmsDb\":{stats.RmsDb:0.0},\"peakDb\":{stats.PeakDb:0.0},\"tone440\":{stats.ToneRatio:0.0000},\"silenceRatio\":{stats.SilenceRatio:0.000}}}");
+        return stats.PeakDb > -50 ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ e2e
+    // Full path: file/mic -> engine -> CABLE Input -> CABLE Output -> wav.
+
+    private static int E2E(Dictionary<string, string> options)
+    {
+        var renderFragment = Get(options, "render", "CABLE");
+        var recordFragment = Get(options, "record", "CABLE");
+        var micFragment = Get(options, "mic", "Pico Streaming Virtual Audio");
+        var file = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_tone.wav"));
+        var seconds = GetInt(options, "seconds", 5);
+        var outPath = Get(options, "out", Path.Combine(Path.GetTempPath(), "am_e2e.wav"));
+        var gain = (float)GetInt(options, "gain", 100) / 100f;
+
+        var render = AudioDevices.Find(AudioDevices.Render(), renderFragment)
+                     ?? throw new InvalidOperationException("render device not found: " + renderFragment);
+        var record = AudioDevices.Find(AudioDevices.Capture(), recordFragment)
+                     ?? throw new InvalidOperationException("capture device not found: " + recordFragment);
+        var mic = AudioDevices.Find(AudioDevices.Capture(), micFragment)
+                  ?? throw new InvalidOperationException("mic device not found: " + micFragment);
+
+        using var recorder = new WavRecorder();
+        recorder.Start(record.Id, outPath);
+        Thread.Sleep(400);
+
+        Process? child = null;
+        if (options.ContainsKey("proc"))
+        {
+            var exe = Environment.ProcessPath ?? "dotnet.exe";
+            var dll = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? string.Empty;
+            var isDotnet = Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+            var toneArgs = $"tone --render ToDesk --seconds {seconds + 8}";
+            child = Process.Start(new ProcessStartInfo(exe, isDotnet ? $"\"{dll}\" {toneArgs}" : toneArgs)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            Thread.Sleep(1200);
+        }
+
+        using (var engine = new AudioEngine())
+        {
+            var sourceFx = new EffectSettings
+            {
+                Muffle = options.ContainsKey("muffle"),
+                Radio = options.ContainsKey("radio"),
+                Wind = options.ContainsKey("wind"),
+                MuffleCutoff = GetInt(options, "cutoff", 1200),
+                RadioDrive = (float)GetInt(options, "drive", 60) / 100f,
+                WindAmount = (float)GetInt(options, "windamt", 35) / 100f
+            };
+
+            engine.Start(new EngineOptions
+            {
+                RenderDeviceId = render.Id,
+                MicDeviceId = mic.Id,
+                FilePath = child is null && File.Exists(file) ? file : null,
+                ProcessId = child?.Id,
+                SourceGain = gain,
+                MicGain = 0.2f,
+                SourceEffects = sourceFx,
+                MonitorDeviceId = options.TryGetValue("monitor", out var monitorFragment)
+                    ? AudioDevices.Find(AudioDevices.Render(), monitorFragment)?.Id
+                    : null,
+                MonitorGain = GetInt(options, "mongain", 100) / 100f,
+                DuckingEnabled = false
+            });
+            Thread.Sleep(seconds * 1000);
+            if (engine.IsMonitoring)
+                Console.Error.WriteLine("monitor samples = " + engine.MonitorSamples);
+            engine.Stop();
+        }
+
+        try { child?.Kill(); } catch { /* ignore */ }
+
+        Thread.Sleep(300);
+        recorder.Stop();
+
+        var stats = Analyze(outPath);
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"e2e\",\"render\":{Json(render.Name)},\"record\":{Json(record.Name)},\"mic\":{Json(mic.Name)},\"file\":{Json(file)},\"gain\":{gain},\"wav\":{Json(outPath)},\"rmsDb\":{stats.RmsDb:0.0},\"peakDb\":{stats.PeakDb:0.0},\"tone440\":{stats.ToneRatio:0.0000},\"silenceRatio\":{stats.SilenceRatio:0.000}}}");
+        return stats.ToneRatio > 0.3 ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ duck
+
+    private static int DuckTest()
+    {
+        var detector = -60f;
+        var duck = new DuckingProvider(new ToneProvider(440, 48000, 2, 0.25))
+        {
+            Enabled = true,
+            DepthDb = 10,
+            ThresholdDb = -35,
+            AttackMs = 80,
+            HoldMs = 400,
+            ReleaseMs = 1200,
+            DetectorDb = () => detector
+        };
+
+        var buffer = new float[4800 * 2];
+        float PeakOf(int blocks)
+        {
+            var peak = 0f;
+            for (var k = 0; k < blocks; k++)
+            {
+                var n = duck.Read(buffer, 0, buffer.Length);
+                var last = k == blocks - 1;
+                for (var i = 0; i < n; i++)
+                {
+                    var v = Math.Abs(buffer[i]);
+                    if (last) peak = Math.Max(peak, v);
+                }
+            }
+            return peak;
+        }
+
+        var idle = PeakOf(10);          // 1 s, detector quiet
+        detector = -20f;                // "speaking"
+        var ducked = PeakOf(10);        // 1 s, should settle near -10 dB
+        detector = -60f;                // stop speaking
+        var recovered = PeakOf(40);     // 4 s, should recover
+
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"duck\",\"idle\":{idle:0.0000},\"ducked\":{ducked:0.0000},\"recovered\":{recovered:0.0000},\"duckDb\":{(ducked <= 1e-6 ? -96 : 20 * Math.Log10(ducked / idle)):0.0}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ seek
+
+    private static int SeekTest()
+    {
+        var render = AudioDevices.Find(AudioDevices.Render(), "CABLE")
+                     ?? throw new InvalidOperationException("CABLE Input not found");
+        var mic = AudioDevices.Find(AudioDevices.Capture(), "Pico Streaming Virtual Audio")
+                  ?? throw new InvalidOperationException("silent mic not found");
+        var tone = Path.Combine(Path.GetTempPath(), "am_tone.wav");
+        if (!File.Exists(tone)) WriteToneWav(tone, 440, 10);
+
+        using var engine = new AudioEngine();
+        engine.Start(new EngineOptions { MicDeviceId = mic.Id, RenderDeviceId = render.Id });
+        engine.SetSource(null, tone);
+        Thread.Sleep(1200);
+        var before = engine.FilePosition;
+        var duration = engine.FileDuration;
+
+        engine.Seek(TimeSpan.FromSeconds(6));
+        Thread.Sleep(600);
+        var after = engine.FilePosition;
+
+        var ok = after.TotalSeconds > 5.5 && after.TotalSeconds < 8;
+        Console.WriteLine($"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"seek\",\"duration\":{duration.TotalSeconds:0.0},\"before\":{before.TotalSeconds:0.0},\"after\":{after.TotalSeconds:0.0}}}");
+        engine.Stop();
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ hotswap
+
+    private static int HotSwapTest()
+    {
+        var render = AudioDevices.Find(AudioDevices.Render(), "CABLE")
+                     ?? throw new InvalidOperationException("CABLE Input not found");
+        var record = AudioDevices.Find(AudioDevices.Capture(), "CABLE")
+                     ?? throw new InvalidOperationException("CABLE Output not found");
+        var mic = AudioDevices.Find(AudioDevices.Capture(), "Pico Streaming Virtual Audio")
+                  ?? throw new InvalidOperationException("silent mic not found");
+        var tone = Path.Combine(Path.GetTempPath(), "am_tone.wav");
+        if (!File.Exists(tone)) WriteToneWav(tone, 440, 10);
+
+        var outPath = Path.Combine(Path.GetTempPath(), "am_hotswap.wav");
+        using var recorder = new WavRecorder();
+        recorder.Start(record.Id, outPath);
+        Thread.Sleep(400);
+
+        using var engine = new AudioEngine();
+        engine.Start(new EngineOptions { MicDeviceId = mic.Id, RenderDeviceId = render.Id });
+        Thread.Sleep(1500);
+
+        engine.SetSource(null, tone);
+        Thread.Sleep(2000);
+
+        engine.ClearSource();
+        Thread.Sleep(1500);
+
+        engine.Stop();
+        Thread.Sleep(200);
+        recorder.Stop();
+
+        var segments = SegmentLevels(outPath);
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"hotswap\",\"segments\":[{string.Join(",", segments.Select(s => s.ToString("0.0")))}]}}");
+        return 0;
+    }
+
+    private static List<double> SegmentLevels(string path)
+    {
+        using var reader = new AudioFileReader(path);
+        var rate = reader.WaveFormat.SampleRate;
+        var channels = reader.WaveFormat.Channels;
+        var all = new List<float>();
+        var buffer = new float[rate * channels];
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+            for (var i = 0; i < read; i++) all.Add(buffer[i]);
+
+        var frames = all.Count / channels;
+        var result = new List<double>();
+        var segmentFrames = rate; // 1 second
+        for (var start = 0; start + segmentFrames <= frames; start += segmentFrames)
+        {
+            double sum = 0;
+            for (var i = 0; i < segmentFrames; i++)
+            {
+                var v = all[(start + i) * channels];
+                sum += (double)v * v;
+            }
+            var rms = Math.Sqrt(sum / segmentFrames);
+            result.Add(rms <= 1e-9 ? -96 : 20 * Math.Log10(rms));
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ chainout
+
+    private static int ChainOut(Dictionary<string, string> options)
+    {
+        var file = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_tone.wav"));
+        var useMixer = GetInt(options, "mixer", 1) == 1;
+        var useDucker = GetInt(options, "ducker", 1) == 1;
+        var useTap = GetInt(options, "tap", 1) == 1;
+        var seconds = GetInt(options, "seconds", 3);
+        var outPath = Get(options, "out", Path.Combine(Path.GetTempPath(), "am_chainout.wav"));
+
+        var render = AudioDevices.Find(AudioDevices.Render(), Get(options, "render", "CABLE"))
+                     ?? throw new InvalidOperationException("render not found");
+        var record = AudioDevices.Find(AudioDevices.Capture(), Get(options, "record", "CABLE"))
+                     ?? throw new InvalidOperationException("record not found");
+
+        using var reader = new AudioFileReader(file);
+        ISampleProvider chain = reader;
+        if (chain.WaveFormat.SampleRate != 44100)
+            chain = new WdlResamplingSampleProvider(chain, 44100);
+
+        if (useTap) chain = new LevelTap(chain);
+        var volume = new VolumeSampleProvider(chain) { Volume = 1f };
+        ISampleProvider final = volume;
+        if (useDucker) final = new DuckingProvider(volume) { Enabled = false };
+        if (useMixer) final = GetInt(options, "na", 0) == 1
+            ? new NAudio.Wave.SampleProviders.MixingSampleProvider(new[] { final }) { ReadFully = true }
+            : new SimpleMixer(new[] { final });
+
+        using var recorder = new WavRecorder();
+        recorder.Start(record.Id, outPath);
+        Thread.Sleep(300);
+
+        var device = AudioDevices.Open(render.Id);
+        using (var output = new WasapiOut(device, AudioClientShareMode.Shared, false, 100))
+        {
+            output.Init(final.ToWaveProvider());
+            output.Play();
+            Thread.Sleep(seconds * 1000);
+            output.Stop();
+        }
+
+        Thread.Sleep(200);
+        recorder.Stop();
+
+        var stats = Analyze(outPath);
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"chainout\",\"mixer\":{useMixer},\"ducker\":{useDucker},\"tap\":{useTap},\"rmsDb\":{stats.RmsDb:0.0},\"peakDb\":{stats.PeakDb:0.0},\"silenceRatio\":{stats.SilenceRatio:0.000}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ fft
+
+    private static int Fft(Dictionary<string, string> options)
+    {
+        var path = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_e2e.wav"));
+        using var reader = new AudioFileReader(path);
+        var rate = reader.WaveFormat.SampleRate;
+        var channels = reader.WaveFormat.Channels;
+
+        var raw = new List<float>();
+        var buffer = new float[rate * channels];
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+            for (var i = 0; i < read; i++) raw.Add(buffer[i]);
+
+        var frames = raw.Count / channels;
+        var mono = new float[frames];
+        for (var i = 0; i < frames; i++) mono[i] = raw[i * channels];
+
+        const int size = 16384;
+        var log2 = (int)Math.Log(size, 2);
+        var start = Math.Max(0, frames / 2 - size / 2);
+        var complex = new NAudio.Dsp.Complex[size];
+        for (var i = 0; i < size && start + i < frames; i++)
+        {
+            var w = 0.5 * (1 - Math.Cos(2 * Math.PI * i / (size - 1)));
+            complex[i].X = (float)(mono[start + i] * w);
+            complex[i].Y = 0;
+        }
+
+        NAudio.Dsp.FastFourierTransform.FFT(true, log2, complex);
+
+        var peaks = new List<(double Hz, double Db)>();
+        for (var i = 1; i < size / 2; i++)
+        {
+            var mag = Math.Sqrt(complex[i].X * complex[i].X + complex[i].Y * complex[i].Y);
+            peaks.Add((i * rate / (double)size, mag <= 1e-9 ? -120 : 20 * Math.Log10(mag)));
+        }
+
+        var top = peaks.OrderByDescending(p => p.Db).Take(6)
+            .Select(p => $"{p.Hz:0}Hz={p.Db:0.0}dB");
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"fft\",\"rate\":{rate},\"frames\":{frames},\"top\":[{string.Join(",", top.Select(t => Json(t)))}]}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ spikes
+
+    private static int Spikes(Dictionary<string, string> options)
+    {
+        var path = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_loop.wav"));
+        var threshold = (float)GetInt(options, "threshold", 30) / 100f;
+
+        using var reader = new AudioFileReader(path);
+        var rate = reader.WaveFormat.SampleRate;
+        var channels = reader.WaveFormat.Channels;
+
+        var raw = new List<float>();
+        var buffer = new float[rate * channels];
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+            for (var i = 0; i < read; i++) raw.Add(buffer[i]);
+
+        var frames = raw.Count / channels;
+        var mono = new float[frames];
+        for (var i = 0; i < frames; i++) mono[i] = raw[i * channels];
+
+        var hits = new List<int>();
+        for (var i = 0; i < frames; i++)
+            if (Math.Abs(mono[i]) > threshold) hits.Add(i);
+
+        var minGap = int.MaxValue;
+        var maxGap = 0;
+        for (var i = 1; i < hits.Count; i++)
+        {
+            var gap = hits[i] - hits[i - 1];
+            if (gap < minGap) minGap = gap;
+            if (gap > maxGap) maxGap = gap;
+        }
+
+        var first = hits.Take(8).Select(i => i.ToString());
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"spikes\",\"rate\":{rate},\"frames\":{frames},\"threshold\":{threshold:0.00},\"count\":{hits.Count},\"first\":[{string.Join(",", first)}],\"minGap\":{(hits.Count > 1 ? minGap : 0)},\"maxGap\":{maxGap},\"ratePerSec\":{(frames > 0 ? hits.Count / (frames / (double)rate) : 0):0.0}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ pull
+
+    private static int PullTest(Dictionary<string, string> options)
+    {
+        var file = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_tone.wav"));
+        var format = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+
+        var micBuffer = new BufferedWaveProvider(format) { DiscardOnBufferOverflow = true };
+        var micChain = micBuffer.ToSampleProvider();
+        var micTap = new LevelTap(micChain);
+        var micVolume = new VolumeSampleProvider(micTap) { Volume = 1f };
+
+        var reader = new AudioFileReader(file);
+        var sourceTap = new LevelTap(reader);
+        var sourceVolume = new VolumeSampleProvider(sourceTap) { Volume = 1f };
+
+        var ducker = new DuckingProvider(sourceVolume)
+        {
+            Enabled = true,
+            DepthDb = 10,
+            DetectorDb = () => micTap.PeakDb
+        };
+
+        var mixer = new SimpleMixer(new ISampleProvider[] { micVolume, ducker });
+        var buffer = new float[5760];
+        for (var k = 0; k < 20; k++)
+        {
+            var n = mixer.Read(buffer, 0, buffer.Length);
+            var peak = 0f;
+            for (var i = 0; i < n; i++) peak = Math.Max(peak, Math.Abs(buffer[i]));
+            if (k % 5 == 0)
+                Console.WriteLine($"  read={k} n={n} peak={peak:0.0000} preDb={mixer.PreClipPeakDb:0.0} srcDb={sourceTap.PeakDb:0.0}");
+        }
+        reader.Dispose();
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ chain
+
+    private static int ChainTest(Dictionary<string, string> options)
+    {
+        var file = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_tone.wav"));
+        using var reader = new AudioFileReader(file);
+        var tap = new LevelTap(reader);
+        var volume = new VolumeSampleProvider(tap) { Volume = 1f };
+        var ducker = new DuckingProvider(volume) { Enabled = false };
+        var mixer = new SimpleMixer(new ISampleProvider[] { ducker });
+        var buffer = new float[9600];
+        for (var k = 0; k < 8; k++)
+        {
+            var n = mixer.Read(buffer, 0, buffer.Length);
+            var peak = 0f;
+            for (var i = 0; i < n; i++) peak = Math.Max(peak, Math.Abs(buffer[i]));
+            Console.WriteLine($"  read={k} samples={n} peak={peak:0.0000} preDb={mixer.PreClipPeakDb:0.0} tapDb={tap.PeakDb:0.0}");
+        }
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ mix
+
+    private static int MixTest()
+    {
+        var mixer = new SimpleMixer(new ISampleProvider[] { new ToneProvider(440, 48000, 2, 0.25) });
+        var buffer = new float[4800 * 2];
+        var max = 0f;
+        for (var k = 0; k < 100; k++)
+        {
+            var read = mixer.Read(buffer, 0, buffer.Length);
+            for (var i = 0; i < read; i++)
+            {
+                var v = Math.Abs(buffer[i]);
+                if (v > max) max = v;
+            }
+        }
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"mix\",\"max\":{max:0.0000}}}");
+
+        // sanity check: a 440 Hz generator must produce 440 Hz
+        var tone = new ToneProvider(440, 48000, 2);
+        var mono = new float[24000];
+        var probe = new float[48000];
+        var produced = 0;
+        while (produced < mono.Length)
+        {
+            tone.Read(probe, 0, probe.Length);
+            for (var i = 0; i < probe.Length && produced < mono.Length; i += 2)
+                mono[produced++] = probe[i];
+        }
+        var crossings = 0;
+        for (var i = 1; i < mono.Length; i++)
+            if ((mono[i - 1] < 0 && mono[i] >= 0) || (mono[i - 1] >= 0 && mono[i] < 0)) crossings++;
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"tonecheck\",\"crossings\":{crossings},\"freq\":{crossings / 2.0 / 0.5:0.0}}}");
+
+        // does NAudio's MixingSampleProvider actually sum two inputs?
+        var mixed = new NAudio.Wave.SampleProviders.MixingSampleProvider(new ISampleProvider[]
+        {
+            new ToneProvider(440, 48000, 2), new ToneProvider(660, 48000, 2)
+        }) { ReadFully = true };
+        var twoPeak = 0f;
+        var twoBuf = new float[4800 * 2];
+        for (var k = 0; k < 20; k++)
+        {
+            var n = mixed.Read(twoBuf, 0, twoBuf.Length);
+            for (var i = 0; i < n; i++) twoPeak = Math.Max(twoPeak, Math.Abs(twoBuf[i]));
+        }
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"mixsum\",\"peak\":{twoPeak:0.0000}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ gen
+
+    private static int Gen(Dictionary<string, string> options)
+    {
+        var path = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_tone.wav"));
+        WriteToneWav(path, 440, GetInt(options, "seconds", 10));
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"gen\",\"file\":{Json(path)}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ engine
+
+    private static int EngineTest(Dictionary<string, string> options)
+    {
+        var renderFragment = Get(options, "render", "ToDesk");
+        var micFragment = Get(options, "mic", "");
+        var file = Get(options, "file", "");
+        var seconds = GetInt(options, "seconds", 6);
+
+        var render = AudioDevices.Find(AudioDevices.Render(), renderFragment)
+                     ?? throw new InvalidOperationException("render device not found: " + renderFragment);
+        var captureDevices = AudioDevices.Capture();
+        var mic = string.IsNullOrWhiteSpace(micFragment)
+            ? captureDevices.FirstOrDefault(d => d.IsDefault) ?? captureDevices.First()
+            : AudioDevices.Find(captureDevices, micFragment)
+              ?? throw new InvalidOperationException("mic device not found: " + micFragment);
+
+        using var engine = new AudioEngine();
+        engine.Start(new EngineOptions
+        {
+            RenderDeviceId = render.Id,
+            MicDeviceId = mic.Id,
+            FilePath = string.IsNullOrWhiteSpace(file) ? null : file
+        });
+
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"engine\",\"render\":{Json(render.Name)},\"mic\":{Json(mic.Name)},\"file\":{Json(file)}}}");
+        var ticks = seconds * 2;
+        for (var i = 0; i < ticks; i++)
+        {
+            Thread.Sleep(500);
+            Console.WriteLine($"  {{\"t\":{(i + 1) * 0.5:0.0},\"srcDb\":{engine.SourceLevelDb:0.0},\"micDb\":{engine.MicLevelDb:0.0},\"preDb\":{engine.PreClipLevelDb:0.0},\"outDb\":{engine.OutputLevelDb:0.0},\"duckDb\":{engine.DuckGainDb:0.0}}}");
+        }
+
+        engine.Stop();
+        Console.WriteLine("{\"done\":true}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ tone
+    // Plays a 440 Hz tone into a render endpoint (used as the captured child process).
+
+    private static int Tone(Dictionary<string, string> options)
+    {
+        var fragment = Get(options, "render", "ToDesk");
+        var seconds = GetInt(options, "seconds", 5);
+        var device = AudioDevices.Find(AudioDevices.Render(), fragment)
+                     ?? throw new InvalidOperationException("render device not found: " + fragment);
+
+        using var renderDevice = AudioDevices.Open(device.Id);
+        var tone = new ToneProvider(440, 48000, 2);
+        using var output = new WasapiOut(renderDevice, AudioClientShareMode.Shared, false, 100);
+        output.Init(tone.ToWaveProvider());
+        output.Play();
+        Thread.Sleep(seconds * 1000);
+        output.Stop();
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"tone\",\"render\":{Json(device.Name)}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ proc
+    // Spawns a child process that plays a tone, captures that process tree and measures it.
+
+    private static int Proc(Dictionary<string, string> options)
+    {
+        var seconds = GetInt(options, "seconds", 3);
+        var renderFragment = Get(options, "render", "ToDesk");
+
+        var exe = Environment.ProcessPath ?? "dotnet.exe";
+        var dll = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? string.Empty;
+        var isDotnet = Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        var toneArgs = $"tone --render \"{renderFragment}\" --seconds {seconds + 4}";
+        var psi = new ProcessStartInfo(exe, isDotnet ? $"\"{dll}\" {toneArgs}" : toneArgs)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        using var player = System.Diagnostics.Process.Start(psi)
+                           ?? throw new InvalidOperationException("cannot start tone player");
+
+        Thread.Sleep(1200);
+
+        // optionally lower the endpoint volume to see whether capture follows it
+        NAudio.CoreAudioApi.MMDevice? volumeDevice = null;
+        var restoreVolume = 1f;
+        if (options.ContainsKey("vol"))
+        {
+            var renderDevice = AudioDevices.Find(AudioDevices.Render(), renderFragment);
+            if (renderDevice is not null)
+            {
+                volumeDevice = AudioDevices.Open(renderDevice.Id);
+                restoreVolume = volumeDevice.AudioEndpointVolume.MasterVolumeLevelScalar;
+                volumeDevice.AudioEndpointVolume.MasterVolumeLevelScalar = GetInt(options, "vol", 100) / 100f;
+                Console.Error.WriteLine($"endpoint volume set to {volumeDevice.AudioEndpointVolume.MasterVolumeLevelScalar:0.00}");
+            }
+        }
+
+        // optionally lower the child's own session volume (what the app's own slider does)
+        if (options.ContainsKey("sessvol"))
+        {
+            try
+            {
+                var renderDevice = AudioDevices.Find(AudioDevices.Render(), renderFragment);
+                if (renderDevice is not null)
+                {
+                    using var sessionDevice = AudioDevices.Open(renderDevice.Id);
+                    var sessions = sessionDevice.AudioSessionManager.Sessions;
+                    for (var i = 0; i < sessions.Count; i++)
+                    {
+                        try
+                        {
+                            if (sessions[i].GetProcessID == player.Id)
+                            {
+                                sessions[i].SimpleAudioVolume.Volume = GetInt(options, "sessvol", 100) / 100f;
+                                Console.Error.WriteLine("session volume set to " + sessions[i].SimpleAudioVolume.Volume.ToString("0.00"));
+                            }
+                        }
+                        catch { /* session vanished */ }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("session volume failed: " + ex.Message);
+            }
+        }
+
+        var samples = new List<float>();
+        var capture = new ProcessLoopbackCapture(player.Id);
+        var peak = 0f;
+        var frames = 0;
+        capture.DataAvailable += (_, e) =>
+        {
+            var count = e.BytesRecorded / 4;
+            lock (samples)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var v = BitConverter.ToSingle(e.Buffer, i * 4);
+                    samples.Add(v);
+                    var a = Math.Abs(v);
+                    if (a > peak) peak = a;
+                    frames++;
+                }
+            }
+        };
+
+        if (options.ContainsKey("sta"))
+        {
+            Exception? staError = null;
+            var staThread = new Thread(() =>
+            {
+                try { capture.Start(); }
+                catch (Exception ex) { staError = ex; }
+            });
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            staThread.Join();
+            if (staError is not null) throw new InvalidOperationException("STA: " + staError.Message, staError);
+        }
+        else
+        {
+            capture.Start();
+        }
+        Thread.Sleep(seconds * 1000);        capture.Stop();
+        capture.Dispose();
+
+        try { player.WaitForExit(3000); } catch { /* ignore */ }
+
+        if (volumeDevice is not null)
+        {
+            try { volumeDevice.AudioEndpointVolume.MasterVolumeLevelScalar = restoreVolume; } catch { /* ignore */ }
+            volumeDevice.Dispose();
+        }
+
+        float[] data;
+        lock (samples) data = samples.ToArray();
+        var ratio = ToneRatio(data, 48000, 440);
+        var rms = Rms(data);
+
+        Console.WriteLine($"{{\"ok\":{(frames > 0 ? "true" : "false")},\"mode\":\"proc\",\"pid\":{player.Id},\"frames\":{frames},\"rmsDb\":{(rms <= 1e-9 ? -96 : 20 * Math.Log10(rms)):0.0},\"peakDb\":{(peak <= 1e-9 ? -96 : 20 * Math.Log10(peak)):0.0},\"tone440\":{ratio:0.0000}}}");
+        return frames > 0 ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ freq
+
+    private static int Freq(Dictionary<string, string> options)
+    {
+        var path = Get(options, "file", Path.Combine(Path.GetTempPath(), "am_loop.wav"));
+        using var reader = new AudioFileReader(path);
+        var rate = reader.WaveFormat.SampleRate;
+        var channels = reader.WaveFormat.Channels;
+
+        var raw = new List<float>();
+        var buffer = new float[rate * channels];
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+            for (var i = 0; i < read; i++) raw.Add(buffer[i]);
+
+        var frames = raw.Count / channels;
+        var mono = new float[frames];
+        for (var i = 0; i < frames; i++) mono[i] = raw[i * channels];
+
+        var window = Math.Min(frames, rate / 2);
+        var best = 0.0;
+        var bestStart = 0;
+        for (var start = 0; start + window <= frames; start += window / 2)
+        {
+            double sum = 0;
+            for (var i = 0; i < window; i++) sum += (double)mono[start + i] * mono[start + i];
+            if (sum > best)
+            {
+                best = sum;
+                bestStart = start;
+            }
+        }
+
+        var crossings = 0;
+        for (var i = bestStart + 1; i < bestStart + window; i++)
+        {
+            if ((mono[i - 1] < 0 && mono[i] >= 0) || (mono[i - 1] >= 0 && mono[i] < 0)) crossings++;
+        }
+
+        var seconds = window / (double)rate;
+        var frequency = crossings / 2.0 / seconds;
+        var rms = Math.Sqrt(best / Math.Max(1, window));
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"freq\",\"file\":{Json(path)},\"rate\":{rate},\"channels\":{channels},\"frames\":{frames},\"seconds\":{seconds:0.00},\"freqHz\":{frequency:0.0},\"rmsDb\":{(rms <= 1e-9 ? -96 : 20 * Math.Log10(rms)):0.0}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ mic
+
+    private static int Mic(Dictionary<string, string> options)
+    {
+        var fragment = Get(options, "device", "");
+        var seconds = GetInt(options, "seconds", 3);
+        var list = AudioDevices.Capture();
+        var device = string.IsNullOrEmpty(fragment)
+            ? list.FirstOrDefault(d => d.IsDefault) ?? list.FirstOrDefault()
+            : AudioDevices.Find(list, fragment);
+        if (device is null) throw new InvalidOperationException("capture device not found");
+
+        var outPath = Get(options, "out", Path.Combine(Path.GetTempPath(), "am_mic.wav"));
+        using var recorder = new WavRecorder();
+        recorder.Start(device.Id, outPath);
+        Thread.Sleep(seconds * 1000);
+        recorder.Stop();
+
+        var stats = Analyze(outPath);
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"mic\",\"device\":{Json(device.Name)},\"rmsDb\":{stats.RmsDb:0.0},\"peakDb\":{stats.PeakDb:0.0},\"silenceRatio\":{stats.SilenceRatio:0.000}}}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ audio
+
+    private sealed record Stats(double RmsDb, double PeakDb, double ToneRatio, double SilenceRatio);
+
+    private static Stats Analyze(string path)
+    {
+        using var reader = new AudioFileReader(path);
+        var buffer = new float[reader.WaveFormat.SampleRate * reader.WaveFormat.Channels * 4];
+        var all = new List<float>();
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            for (var i = 0; i < read; i++) all.Add(buffer[i]);
+            if (all.Count > 48_000 * 2 * 30) break;
+        }
+
+        var data = all.ToArray();
+        var rms = Rms(data);
+        var peak = data.Length == 0 ? 0 : data.Max(Math.Abs);
+        var silent = data.Length == 0 ? 1.0 : data.Count(v => Math.Abs(v) < 0.001) / (double)data.Length;
+        var ratio = ToneRatio(data, reader.WaveFormat.SampleRate, 440);
+
+        return new Stats(
+            rms <= 1e-9 ? -96 : 20 * Math.Log10(rms),
+            peak <= 1e-9 ? -96 : 20 * Math.Log10(peak),
+            ratio,
+            silent);
+    }
+
+    private static double Rms(float[] data)
+    {
+        if (data.Length == 0) return 0;
+        double sum = 0;
+        foreach (var v in data) sum += (double)v * v;
+        return Math.Sqrt(sum / data.Length);
+    }
+
+    private static double ToneRatio(float[] data, int sampleRate, double frequency)
+    {
+        if (data.Length < sampleRate / 10 || sampleRate <= 0) return 0;
+        var w = 2 * Math.PI * frequency / sampleRate;
+        var c = 2 * Math.Cos(w);
+        double s0 = 0, s1 = 0, s2 = 0;
+        foreach (var x in data)
+        {
+            s0 = x + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        var power = s1 * s1 + s2 * s2 - c * s1 * s2;
+        var total = 0.0;
+        foreach (var x in data) total += (double)x * x;
+        if (total <= 1e-12) return 0;
+        return Math.Max(0, power) / (total * data.Length / 2.0);
+    }
+
+    private static void WriteToneWav(string path, double frequency, int seconds)
+    {
+        var format = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+        using var writer = new WaveFileWriter(path, format);
+        var provider = new ToneProvider(frequency, 48000, 2);
+        var buffer = new float[48000 * 2];
+        for (var s = 0; s < seconds; s++)
+        {
+            provider.Read(buffer, 0, buffer.Length);
+            var bytes = new byte[buffer.Length * 4];
+            Buffer.BlockCopy(buffer, 0, bytes, 0, bytes.Length);
+            writer.Write(bytes, 0, bytes.Length);
+        }
+    }
+
+    // ------------------------------------------------------------------ utils
+
+    private static Dictionary<string, string> Parse(string[] args)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (!args[i].StartsWith("--")) continue;
+            var key = args[i].TrimStart('-');
+            var value = i + 1 < args.Length && !args[i + 1].StartsWith("--") ? args[++i] : "true";
+            result[key] = value;
+        }
+        return result;
+    }
+
+    private static string Get(Dictionary<string, string> options, string key, string fallback)
+        => options.TryGetValue(key, out var value) ? value : fallback;
+
+    private static int GetInt(Dictionary<string, string> options, string key, int fallback)
+        => options.TryGetValue(key, out var value) && int.TryParse(value, out var parsed) ? parsed : fallback;
+
+    private static string Json(string value)
+        => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+}
+
+internal sealed class ToneProvider : ISampleProvider
+{
+    private readonly double _step;
+    private readonly double _amplitude;
+    private double _phase;
+
+    public ToneProvider(double frequency, int sampleRate, int channels, double amplitude = 0.25)
+    {
+        WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels);
+        _step = 2 * Math.PI * frequency / sampleRate;
+        _amplitude = amplitude;
+    }
+
+    public WaveFormat WaveFormat { get; }
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        var channels = WaveFormat.Channels;
+        for (var i = 0; i < count; i += channels)
+        {
+            var value = (float)(_amplitude * Math.Sin(_phase));
+            for (var c = 0; c < channels; c++) buffer[offset + i + c] = value;
+            _phase += _step;
+            if (_phase > 2 * Math.PI) _phase -= 2 * Math.PI;
+        }
+        return count;
+    }
+}

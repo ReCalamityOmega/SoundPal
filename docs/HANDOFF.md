@@ -1,7 +1,7 @@
 # SoundPal 开发交接文档
 
 > 给「新会话接手」用的进度快照。读完这份 + `README.md`，就能直接继续干活。
-> 最后更新：v1.0.4（提交 `38d5189`）+ 未发布修复：音源 A 音量改为纯增益
+> 最后更新：v1.0.5（音源 A 音量改为纯增益）
 
 ---
 
@@ -25,7 +25,7 @@ Windows 11 上的音频混音工具，面向玩家开黑 / Roleplay：
 |---|---|
 | 本地 | `D:\Projects\SoundPal`（git，分支 `master`） |
 | 远程 | https://github.com/ReCalamityOmega/SoundPal |
-| 最新 Release | **v1.0.4**（安装包 + 绿色版 zip） |
+| 最新 Release | **v1.0.5**（安装包 + 绿色版 zip） |
 | 构建产物 | `publish\SoundPal\SoundPal.exe`（自包含单文件，69 MB） |
 | 安装包 | `dist\SoundPal-<版本>-Setup.exe` |
 
@@ -38,6 +38,7 @@ Windows 11 上的音频混音工具，面向玩家开黑 / Roleplay：
 | v1.0.2 | 优化无线电效果、优化闪避表现 |
 | v1.0.3 | 修复开机自启提示安装 .NET |
 | v1.0.4 | 新增首次启动检测 VB-CABLE 并引导安装 |
+| v1.0.5 | 修复音源 A 音量调低后音质变差（发闷 / 左右声道糊在一起）的 bug |
 
 ---
 
@@ -85,7 +86,7 @@ src/SoundPal.SelfTest/   命令行自测工具（重要，见第 6 节）
 
 **音源音量**：纯增益（`VolumeSampleProvider`），只改响度，不改音色、不动立体声。
 曾经在这级挂过 `DistanceMuffleProvider`（音量越小越闷），它还把交织的左右声道送进同一组滤波器，
-音量一低就串音 + 发闷，已于「音源 A 音量纯增益」修复中删除；如以后要「距离感」，应做成独立效果开关，别再挂到音量上。
+音量一低就串音 + 发闷，已在 v1.0.5 删除；如以后要「距离感」，应做成独立效果开关，别再挂到音量上。
 
 **监听**（两套独立）
 - 本地监听：取 `_fileSwitch`（原声，不经效果/闪避）
@@ -154,7 +155,7 @@ Inno Setup 装在 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`。
 | .NET 8 运行时只有便携版 `D:\Tools\dotnet`，系统未装 | 所以 `bin\Debug\SoundPal.exe` 双击会报错；用 `publish\` 或 `run.cmd` |
 | 进程采集缓冲 | 500→250 ms；输出 60 ms、监听 80 ms（为了暂停跟手） |
 | 电平条不动 | WPF `ProgressBar` 模板必须有 `PART_Track`，已修 |
-| 音源 A 音量低于 1 时变闷、左右声道糊在一起 | 已修（未发布）：音量级不再叠音量相关的低通；`DistanceMuffleProvider` 删除，`volume` 自测守住 |
+| 音源 A 音量低于 1 时变闷、左右声道糊在一起 | 已修（v1.0.5）：音量级不再叠音量相关的低通；`DistanceMuffleProvider` 删除，`volume` 自测守住 |
 
 ---
 

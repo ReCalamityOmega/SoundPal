@@ -1,5 +1,5 @@
-﻿#define MyAppName "SoundPal"
-#define MyAppVersion "1.0.4"
+#define MyAppName "SoundPal"
+#define MyAppVersion "1.0.5"
 #define MyAppPublisher "SoundPal"
 #define MyAppExeName "SoundPal.exe"
 

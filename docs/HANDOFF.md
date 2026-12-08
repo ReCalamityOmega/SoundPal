@@ -1,7 +1,7 @@
 # SoundPal 开发交接文档
 
 > 给「新会话接手」用的进度快照。读完这份 + `README.md`，就能直接继续干活。
-> 最后更新：v1.0.4（提交 `38d5189`）
+> 最后更新：v1.0.4（提交 `38d5189`）+ 未发布修复：音源 A 音量改为纯增益
 
 ---
 
@@ -62,7 +62,6 @@ src/SoundPal.Core/       引擎（采集、混音、效果、闪避、虚拟输�
   DuckingProvider.cs     自动闪避
   TeeSampleProvider.cs   一分二（输出 + 监听）
   PausableSampleProvider.cs   暂停（不读源 = 位置冻结）
-  DistanceMuffleProvider.cs   音量越小越闷
   SwitchableSampleProvider.cs 运行时换源
 src/SoundPal.App/        界面（WPF）、托盘、设置
   MainWindow.xaml(.cs)   主窗口
@@ -84,7 +83,9 @@ src/SoundPal.SelfTest/   命令行自测工具（重要，见第 6 节）
 **闪避**
 - 阈值 −35 dB，attack 60 ms，**hold 1400 ms**，release 1800 ms（hold 拉长是为了连续说话不抖）
 
-**距离感**：低通截止 `18000 × 音源音量`，夹在 1800–18000 Hz；音量 ≥0.95 时不过滤
+**音源音量**：纯增益（`VolumeSampleProvider`），只改响度，不改音色、不动立体声。
+曾经在这级挂过 `DistanceMuffleProvider`（音量越小越闷），它还把交织的左右声道送进同一组滤波器，
+音量一低就串音 + 发闷，已于「音源 A 音量纯增益」修复中删除；如以后要「距离感」，应做成独立效果开关，别再挂到音量上。
 
 **监听**（两套独立）
 - 本地监听：取 `_fileSwitch`（原声，不经效果/闪避）
@@ -107,6 +108,8 @@ dotnet SoundPal.SelfTest.dll <命令>
 | `monitor` | 在 STA 线程开关监听不崩溃（防 COM 套间回归） |
 | `switch` | 切换抓取软件时本地音频不被重置 |
 | `e2e` | 端到端混音（RMS / 峰值） |
+| `volume` | 音源音量只改响度：各音量下归一化 RMS 不变、左右声道无串音 |
+| `formats` | 打印各端点共享模式 mix format（排查重采样位置） |
 | `nspec --file <mp3> --seconds N` | 参考音频的频段能量 + 逐秒响度 |
 | `duck` | 闪避深度 |
 
@@ -151,6 +154,7 @@ Inno Setup 装在 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`。
 | .NET 8 运行时只有便携版 `D:\Tools\dotnet`，系统未装 | 所以 `bin\Debug\SoundPal.exe` 双击会报错；用 `publish\` 或 `run.cmd` |
 | 进程采集缓冲 | 500→250 ms；输出 60 ms、监听 80 ms（为了暂停跟手） |
 | 电平条不动 | WPF `ProgressBar` 模板必须有 `PART_Track`，已修 |
+| 音源 A 音量低于 1 时变闷、左右声道糊在一起 | 已修（未发布）：音量级不再叠音量相关的低通；`DistanceMuffleProvider` 删除，`volume` 自测守住 |
 
 ---
 

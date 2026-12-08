@@ -78,7 +78,6 @@ public sealed class AudioEngine : IDisposable
     private string? _currentFilePath;
     private VolumeSampleProvider? _micVolume;
     private VolumeSampleProvider? _sourceVolume;
-    private DistanceMuffleProvider? _sourceTone;
 
     private LevelTap? _micTap;
     private LevelTap? _sourceTap;
@@ -165,7 +164,6 @@ public sealed class AudioEngine : IDisposable
         set
         {
             if (_sourceVolume is not null) _sourceVolume.Volume = value;
-            if (_sourceTone is not null) _sourceTone.Gain = value;
         }
     }
 
@@ -270,10 +268,10 @@ public sealed class AudioEngine : IDisposable
             WindAmount = options.SourceEffects.WindAmount
         };
         _sourceTap = new LevelTap(SourceEffects);
+        // 音源音量只做纯增益：不跟着音量改变音色/立体声，避免"小声就变闷/变糊"
         _sourceVolume = new VolumeSampleProvider(_sourceTap) { Volume = options.SourceGain };
-        _sourceTone = new DistanceMuffleProvider(_sourceVolume) { Gain = options.SourceGain };
 
-        _ducker = new DuckingProvider(_sourceTone)
+        _ducker = new DuckingProvider(_sourceVolume)
         {
             Enabled = options.DuckingEnabled,
             DepthDb = options.DuckDepthDb,
@@ -547,7 +545,7 @@ public sealed class AudioEngine : IDisposable
 
         _micVolume = null; _sourceVolume = null;
 
-        _ducker = null; _mixer = null; _sourceTone = null;
+        _ducker = null; _mixer = null;
 
         _processSwitch = null; _fileSwitch = null; _filePause = null;
 

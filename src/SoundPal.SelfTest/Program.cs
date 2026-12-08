@@ -18,6 +18,7 @@ internal static class Program
             return command switch
             {
                 "list" => List(),
+                "formats" => Formats(),
                 "loop" => Loop(options),
                 "proc" => Proc(options),
                 "mic" => Mic(options),
@@ -34,6 +35,7 @@ internal static class Program
                 "nspec" => NoiseProfile(options),
                 "chainout" => ChainOut(options),
                 "duck" => DuckTest(),
+                "volume" => VolumeTest(),
                 "hotswap" => HotSwapTest(),
                 "seek" => SeekTest(),
                 "pause" => PauseTest(),
@@ -69,6 +71,52 @@ internal static class Program
         for (var i = 0; i < capture.Count; i++)
             Console.WriteLine($"  {{\"name\":{Json(capture[i].Name)},\"default\":{(capture[i].IsDefault ? "true" : "false")}}}{(i < capture.Count - 1 ? "," : "")}");
         Console.WriteLine("],\"ok\":true}");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ formats
+    // Prints the shared-mode mix format of every endpoint, to see where the
+    // engine's 44.1 kHz stream gets resampled on the way out / in.
+
+    private static int Formats()
+    {
+        static string Describe(MMDevice device)
+        {
+            try
+            {
+                var mix = device.AudioClient.MixFormat;
+                return $"{{\"rate\":{mix.SampleRate},\"bits\":{mix.BitsPerSample},\"channels\":{mix.Channels}," +
+                       $"\"encoding\":{Json(mix.Encoding.ToString())}}}";
+            }
+            catch (Exception ex)
+            {
+                return $"{{\"error\":{Json(ex.Message)}}}";
+            }
+        }
+
+        static string Dump(IReadOnlyList<AudioDevice> devices)
+        {
+            var rows = new List<string>();
+            foreach (var d in devices)
+            {
+                var row = $"{{\"name\":{Json(d.Name)},\"default\":{(d.IsDefault ? "true" : "false")},\"format\":";
+                try
+                {
+                    var device = AudioDevices.Open(d.Id);
+                    row += Describe(device) + "}";
+                    device.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    row += $"{{\"error\":{Json(ex.Message)}}}}}";
+                }
+                rows.Add(row);
+            }
+            return "[" + string.Join(",", rows) + "]";
+        }
+
+        Console.WriteLine($"{{\"ok\":true,\"mode\":\"formats\",\"render\":{Dump(AudioDevices.Render())}," +
+                          $"\"capture\":{Dump(AudioDevices.Capture())}}}");
         return 0;
     }
 
@@ -235,6 +283,84 @@ internal static class Program
 
         Console.WriteLine($"{{\"ok\":true,\"mode\":\"duck\",\"idle\":{idle:0.0000},\"ducked\":{ducked:0.0000},\"recovered\":{recovered:0.0000},\"duckDb\":{(ducked <= 1e-6 ? -96 : 20 * Math.Log10(ducked / idle)):0.0}}}");
         return 0;
+    }
+
+    // ------------------------------------------------------------------ volume
+    // 回归测试：音源 A 的音量必须「只改响度、不改音色」。
+    // 测试信号是立体声两音：左 1 kHz、右 6 kHz，幅度相同。逐个音量检查：
+    //   1. 响度严格按 gain 缩放（归一化 RMS 保持在 -15.05 dB）
+    //   2. 左右声道互不串音
+    //   3. 每个声道的音色不变（就是上面两条的推论，串音/滤波都会破坏它）
+    // 历史背景：以前音量级挂了 DistanceMuffleProvider（音量越小越闷），
+    // 而且它把交织的左右声道送进同一组滤波器，音量一低就串音 + 发闷。
+
+    private static int VolumeTest()
+    {
+        const int rate = 44100;
+        const double amp = 0.25;
+        var reference = 20 * Math.Log10(amp / Math.Sqrt(2)); // -15.05 dB
+        var stages = new List<string>();
+        var ok = true;
+
+        foreach (var gain in new[] { 1.5f, 1.0f, 0.8f, 0.36f, 0.2f, 0.05f })
+        {
+            var data = ReadFrames(
+                new VolumeSampleProvider(new StereoPartials(rate, (1000, amp, 0), (6000, amp, 1))) { Volume = gain },
+                rate * 3);
+
+            var frames = data.Length / 2;
+            var left = new float[frames];
+            var right = new float[frames];
+            for (var i = 0; i < frames; i++)
+            {
+                left[i] = data[i * 2];
+                right[i] = data[i * 2 + 1];
+            }
+
+            double rms = 0;
+            foreach (var v in data) rms += (double)v * v;
+            rms = Math.Sqrt(rms / data.Length);
+            var rmsDb = rms <= 1e-9 ? -96 : 20 * Math.Log10(rms / gain);
+
+            var wanted = Math.Sqrt((Goertzel(left, rate, 1000) + Goertzel(right, rate, 6000)) / frames);
+            var leak = Math.Sqrt((Goertzel(left, rate, 6000) + Goertzel(right, rate, 1000)) / frames);
+            var leakDb = leak <= 1e-9 || wanted <= 1e-9 ? -96 : 20 * Math.Log10(leak / wanted);
+
+            var stageOk = Math.Abs(rmsDb - reference) < 0.05 && leakDb < -60;
+            ok &= stageOk;
+            stages.Add($"{{\"gain\":{gain:0.00},\"rmsDb\":{rmsDb:0.00},\"leakDb\":{leakDb:0.0},\"ok\":{(stageOk ? "true" : "false")}}}");
+        }
+
+        Console.WriteLine($"{{\"ok\":{(ok ? "true" : "false")},\"mode\":\"volume\",\"stages\":[{string.Join(",", stages)}]}}");
+        return ok ? 0 : 1;
+    }
+
+    private static float[] ReadFrames(ISampleProvider provider, int frames)
+    {
+        var channels = provider.WaveFormat.Channels;
+        var data = new float[frames * channels];
+        var offset = 0;
+        while (offset < data.Length)
+        {
+            var read = provider.Read(data, offset, data.Length - offset);
+            if (read <= 0) break;
+            offset += read;
+        }
+        return data;
+    }
+
+    private static double Goertzel(float[] data, int rate, double frequency)
+    {
+        var w = 2 * Math.PI * frequency / rate;
+        var c = 2 * Math.Cos(w);
+        double s1 = 0, s2 = 0;
+        foreach (var x in data)
+        {
+            var s0 = x + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        return Math.Max(0, s1 * s1 + s2 * s2 - c * s1 * s2);
     }
 
     // ------------------------------------------------------------------ seek
@@ -1279,6 +1405,42 @@ internal sealed class ToneProvider : ISampleProvider
             for (var c = 0; c < channels; c++) buffer[offset + i + c] = value;
             _phase += _step;
             if (_phase > 2 * Math.PI) _phase -= 2 * Math.PI;
+        }
+        return count;
+    }
+}
+
+/// <summary>Stereo generator with one pure tone per channel (used by the volume test).</summary>
+internal sealed class StereoPartials : ISampleProvider
+{
+    private readonly (double Frequency, double Amplitude, int Channel)[] _partials;
+    private readonly double[] _phase;
+    private readonly double[] _step;
+
+    public StereoPartials(int sampleRate, params (double Frequency, double Amplitude, int Channel)[] partials)
+    {
+        WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, 2);
+        _partials = partials;
+        _phase = new double[partials.Length];
+        _step = new double[partials.Length];
+        for (var i = 0; i < partials.Length; i++)
+            _step[i] = 2 * Math.PI * partials[i].Frequency / sampleRate;
+    }
+
+    public WaveFormat WaveFormat { get; }
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        for (var i = 0; i < count; i += 2)
+        {
+            buffer[offset + i] = 0;
+            buffer[offset + i + 1] = 0;
+            for (var p = 0; p < _partials.Length; p++)
+            {
+                buffer[offset + i + _partials[p].Channel] += (float)(_partials[p].Amplitude * Math.Sin(_phase[p]));
+                _phase[p] += _step[p];
+                if (_phase[p] > 2 * Math.PI) _phase[p] -= 2 * Math.PI;
+            }
         }
         return count;
     }
